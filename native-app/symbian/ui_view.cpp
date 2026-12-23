@@ -57,6 +57,7 @@ void CUiView::ConstructL(MUiThumbSource* aThumbSource)
     iTimer = CUiFrameTimer::NewL(*this, KFramePeriodUs);
     iIdle = CIdle::NewL(CActive::EPriorityIdle);
     iToastTimer = CPeriodic::NewL(CActive::EPriorityStandard);
+    iExitCb = new (ELeave) CAsyncCallBack(TCallBack(ExitCb, this), CActive::EPriorityHigh);
     UiLog(_L("boot: view pages"));
     iRoots[ETabHome] = CUiPage::NewL(*this, EPageHome);
     iRoots[ETabExplore] = CUiPage::NewL(*this, EPageExplore);
@@ -102,6 +103,7 @@ CUiView::~CUiView()
     delete iTimer;
     delete iIdle;
     delete iToastTimer;
+    delete iExitCb;
     delete iPlayer;
     delete iWatch;
     iStack.ResetAndDestroy();
@@ -208,9 +210,20 @@ void CUiView::OpenPlayer(TBool aOpen)
     ChromeChanged();
     }
 
+// Exit used to call HandleCommandL(EEikCmdExit) inside TRAP_IGNORE: the app UI's Exit() ends the
+// app by leaving with KLeaveExit, the TRAP caught that leave and the app stayed open. Now the exit
+// runs from its own callback with nothing around it, so the leave reaches the active scheduler.
 void CUiView::Exit()
     {
-    TRAP_IGNORE(CEikonEnv::Static()->EikAppUi()->HandleCommandL(EEikCmdExit));
+    UiLog(_L("exit: asked"));
+    if (iExitCb && !iExitCb->IsActive()) iExitCb->CallBack();
+    }
+
+TInt CUiView::ExitCb(TAny* /*aSelf*/)
+    {
+    CEikAppUi* ui = CEikonEnv::Static()->EikAppUi();
+    if (ui) ui->HandleCommandL(EEikCmdExit);     // leaves with KLeaveExit (on purpose: not trapped)
+    return 0;
     }
 
 void CUiView::ShowBenchL()
@@ -239,7 +252,7 @@ void CUiView::ShowBenchL()
         p->AdoptItemL(it);
         CleanupStack::Pop(it);
         }
-    p->SetSubL(_L("60 rows: fling it. Stats in E:\\retrotube_log.txt"));
+    p->SetSubL(_L("60 rows: fling it. Stats in retrotube_log.txt"));
     CleanupStack::Pop(p);
     PushL(p);
     }

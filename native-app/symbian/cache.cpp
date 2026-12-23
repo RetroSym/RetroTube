@@ -10,6 +10,7 @@ CCache* CCache::NewL(RFs& aFs, const TDesC& aDir)
     c->iDir.Copy(aDir);
     if (c->iDir.Length() == 0 || c->iDir[c->iDir.Length() - 1] != '\\') c->iDir.Append('\\');
     aFs.MkDirAll(c->iDir);
+    c->iMax = TChar(c->iDir[0]).GetUpperCase() == 'C' ? KMaxCacheOnC : KMaxCache;
     c->iIndex.Copy(c->iDir);
     c->iIndex.Append(_L("index.txt"));
     TRAPD(e, c->LoadL());
@@ -85,7 +86,7 @@ void CCache::TrimL(TKeepFn aKeep, TAny* aCtx, const TDesC& aPlayingId)
             if (iEntries[i].iId == aPlayingId) continue;
             if (oldest < 0 || iEntries[i].iTime < iEntries[oldest].iTime) oldest = i;
         }
-        if (n <= KMaxCache || oldest < 0) break;
+        if (n <= iMax || oldest < 0) break;
         TFileName p;
         SongPath(iEntries[oldest].iId, p);
         iFs.Delete(p);

@@ -6,7 +6,8 @@
 #include <e32base.h>
 #include <f32file.h>
 
-const TInt KMaxCache = 40;   // songs kept on the card (offline songs do not count)
+const TInt KMaxCache = 40;       // songs kept on the card (offline songs do not count)
+const TInt KMaxCacheOnC = 8;     // the same when there is no card and the cache is on C: (phone memory)
 
 struct TCacheEntry
 {
@@ -32,7 +33,7 @@ public:
     TCacheEntry* Find(const TDesC& aId);
     void PutL(const TCacheEntry& aEntry);        // add/replace, then save
     void RemoveL(const TDesC& aId, TBool aDeleteFile);
-    // drops the oldest entries over KMaxCache (not aKeepId, not entries
+    // drops the oldest entries over the limit (KMaxCache, KMaxCacheOnC on C:; not aKeepId, not entries
     // for which aIsOffline returns ETrue) and deletes their files
     typedef TBool (*TKeepFn)(const TDesC& aId, TAny* aCtx);
     void TrimL(TKeepFn aKeep, TAny* aCtx, const TDesC& aPlayingId);
@@ -42,11 +43,12 @@ public:
     const TDesC& Dir() const { return iDir; }
 
 private:
-    CCache(RFs& aFs) : iFs(aFs) {}
+    CCache(RFs& aFs) : iFs(aFs), iMax(KMaxCache) {}
     void LoadL();
     RFs& iFs;
     TFileName iDir;
     TFileName iIndex;
     RArray<TCacheEntry> iEntries;
+    TInt iMax;                    // songs kept: KMaxCache, fewer when the cache is on C:
 };
 #endif

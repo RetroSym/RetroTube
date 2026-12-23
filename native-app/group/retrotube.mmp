@@ -19,10 +19,10 @@ SOURCE          ui_video.cpp ui_watch.cpp vfetch.cpp
 SOURCE          ui_view.cpp ui_page.cpp ui_player.cpp ui_engine.cpp ui_gfx.cpp
 SOURCE          ui_thumbs.cpp ui_model.cpp ui_text.cpp ui_fakemodel.cpp ui_log.cpp
 SOURCE          service.cpp adapters.cpp settings.cpp localscan.cpp scrobble.cpp thumbs.cpp auth.cpp
-SOURCE          net.cpp player.cpp queue.cpp cache.cpp volkeys.cpp
+SOURCE          net.cpp player.cpp queue.cpp cache.cpp volkeys.cpp storage.cpp
 
 SOURCEPATH      ..\core
-SOURCE          json.cpp ytm.cpp hls.cpp id3.cpp translit.cpp ytv.cpp vconv.cpp mp4.cpp
+SOURCE          json.cpp ytm.cpp hls.cpp id3.cpp translit.cpp ytv.cpp vconv.cpp mp4.cpp drivepick.cpp lsearch.cpp
 
 SOURCEPATH      ..\data
 START RESOURCE  retrotube.rss

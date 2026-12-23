@@ -245,7 +245,28 @@ void CUiThumbs::StartDecodeL(TInt aIdx)
         }
     delete iDecoder;
     iDecoder = NULL;
-    iDecoder = CImageDecoder::FileNewL(iFs, *e.iPath, CImageDecoder::EOptionAlwaysThread);
+    // Cache files are <hash>.rytn (no picture extension, so the Gallery skips them):
+    // CImageDecoder::FileNewL picks the codec from the extension unless given the MIME type,
+    // so sniff the first bytes.
+    TPtrC8 mime;
+        {
+        RFile f;
+        if (f.Open(iFs, *e.iPath, EFileRead | EFileShareAny) == KErrNone)
+            {
+            TBuf8<8> h;
+            f.Read(h);
+            f.Close();
+            if (h.Length() == 8 && h[0] == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G') mime.Set(_L8("image/png"));
+            else if (h.Length() >= 3 && h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF) mime.Set(_L8("image/jpeg"));
+            else if (h.Length() >= 3 && h[0] == 'G' && h[1] == 'I' && h[2] == 'F') mime.Set(_L8("image/gif"));
+            }
+        }
+    if (mime.Length())
+        {
+        TRAPD(err, iDecoder = CImageDecoder::FileNewL(iFs, *e.iPath, mime, CImageDecoder::EOptionAlwaysThread));
+        (void)err;
+        }
+    if (!iDecoder) iDecoder = CImageDecoder::FileNewL(iFs, *e.iPath, CImageDecoder::EOptionAlwaysThread);
     TSize orig = iDecoder->FrameInfo().iOverallSizeInPixels;
     // the biggest reduction that still covers every wanted size (square: the short
     // side; 16:9: the width and the height of the crop)

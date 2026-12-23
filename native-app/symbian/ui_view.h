@@ -104,6 +104,7 @@ private:
     void CreateBuffersL();
     static TInt IdleCb(TAny* aSelf);
     static TInt ToastCb(TAny* aSelf);
+    static TInt ExitCb(TAny* aSelf);
 
     MUiModel& iModel;
     RFs& iFs;
@@ -123,6 +124,7 @@ private:
     CUiFrameTimer* iTimer;
     CIdle* iIdle;
     CPeriodic* iToastTimer;
+    CAsyncCallBack* iExitCb;         // Exit: the app closes from here, outside any TRAP
 
     CUiPage* iRoots[ETabCount];
     RPointerArray<CUiPage> iStack;

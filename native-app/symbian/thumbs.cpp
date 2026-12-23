@@ -8,6 +8,7 @@ CThumbs::CThumbs(CNetHub& aHub, RFs& aFs, MThumbObserver& aObs)
       iDec(NULL), iRaw(NULL), iDecUrl(NULL), iNextTag(1)
 {
     iFailLogs = 0;
+    iWrites = 0;
 }
 
 CThumbs* CThumbs::NewL(CNetHub& aHub, RFs& aFs, const TDesC& aDir, MThumbObserver& aObs)
@@ -24,7 +25,76 @@ void CThumbs::ConstructL(const TDesC& aDir)
     iDir.Copy(aDir);
     if (iDir.Length() == 0 || iDir[iDir.Length() - 1] != '\\') iDir.Append('\\');
     iFs.MkDirAll(iDir);
+    Migrate();
     CActiveScheduler::Add(this);
+}
+
+_LIT(KThumbExt, ".rytn");
+_LIT(KThumbMarker, "v2");
+const TInt KThumbFiles = 2000;       // cover cache files kept on E: / F:
+const TInt KThumbFilesOnC = 300;     // on C: (phone memory, no card)
+
+// Up to 0.4.7 the cache files were <hash>.jpg: the phone's Gallery listed every video thumbnail
+// as a photo. Delete them once (they come back as .rytn when shown), then leave a marker file.
+void CThumbs::Migrate()
+{
+    TFileName m(iDir);
+    m.Append(KThumbMarker);
+    TEntry e;
+    if (iFs.Entry(m, e) == KErrNone) return;
+    TFileName w(iDir);
+    w.Append(_L("*.jpg"));
+    CFileMan* fm = NULL;
+    TRAPD(err, fm = CFileMan::NewL(iFs));
+    if (err == KErrNone && fm) {
+        err = fm->Delete(w);
+        delete fm;
+    }
+    LogF("thumbs: old .jpg cache removed (%d)", err);
+    RFile f;
+    if (f.Replace(iFs, m, EFileWrite) == KErrNone) f.Close();
+}
+
+void CThumbs::NoteWrite()
+{
+    if (++iWrites >= 50) TrimDisk();
+}
+
+void CThumbs::TrimDisk()
+{
+    iWrites = 0;
+    if (iDir.Length() == 0) return;
+    TInt limit = TChar(iDir[0]).GetUpperCase() == 'C' ? KThumbFilesOnC : KThumbFiles;
+    TFileName w(iDir);
+    w.Append(_L("*"));
+    w.Append(KThumbExt);
+    CDir* dir = NULL;
+    if (iFs.GetDir(w, KEntryAttNormal, ESortByDate, dir) != KErrNone || !dir) return;
+    TInt n = dir->Count();
+    if (n > limit) {
+        TInt drop = n - limit * 9 / 10;          // oldest first (ESortByDate: oldest at 0)
+        TFileName p;
+        for (TInt i = 0; i < drop && i < n; i++) {
+            p.Copy(iDir);
+            p.Append((*dir)[i].iName);
+            iFs.Delete(p);
+        }
+        LogF("thumbs: cache trimmed, %d of %d files deleted", drop, n);
+    }
+    delete dir;
+}
+
+void CThumbs::SniffMime(RFs& aFs, const TDesC& aPath, TDes8& aMime)
+{
+    aMime.Zero();
+    RFile f;
+    if (f.Open(aFs, aPath, EFileRead | EFileShareAny) != KErrNone) return;
+    TBuf8<8> h;
+    f.Read(h);
+    f.Close();
+    if (h.Length() >= 3 && h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF) aMime.Copy(_L8("image/jpeg"));
+    else if (h.Length() == 8 && h[0] == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G') aMime.Copy(_L8("image/png"));
+    else if (h.Length() >= 3 && h[0] == 'G' && h[1] == 'I' && h[2] == 'F') aMime.Copy(_L8("image/gif"));
 }
 
 CThumbs::~CThumbs()
@@ -53,7 +123,7 @@ void CThumbs::PathFor(const TDesC8& aUrl, TDes& aPath)
 {
     aPath.Copy(iDir);
     aPath.AppendNumFixedWidth(Hash(aUrl), EHex, 8);
-    aPath.Append(_L(".jpg"));
+    aPath.Append(KThumbExt);
 }
 
 TBool CThumbs::FilePath(const TDesC8& aUrl, TDes& aPath)
@@ -143,6 +213,7 @@ void CThumbs::NetReply(TInt aTag, TInt aErr, TInt aHttp, const TDesC8& aBody)
             ok = f.Write(aBody) == KErrNone;
             f.Close();
             if (!ok) iFs.Delete(p);
+            else NoteWrite();
         }
     } else if (iFailLogs++ % 20 == 0) LogF("thumb failed net %d http %d (%d so far)", aErr, aHttp, iFailLogs);
     if (ok) {
@@ -227,7 +298,11 @@ void CThumbs::StartNext()
         iWants.Remove(i);
         if (FindBmp(*url, sz) >= 0) { delete url; i = iWants.Count(); continue; }
         TRAPD(err, {
-            iDec = CImageDecoder::FileNewL(iFs, p, CImageDecoder::EOptionNone);
+            // the cache files have no picture extension: say which decoder from the bytes
+            TBuf8<16> mime;
+            SniffMime(iFs, p, mime);
+            if (mime.Length()) iDec = CImageDecoder::FileNewL(iFs, p, mime, CImageDecoder::EOptionNone);
+            else iDec = CImageDecoder::FileNewL(iFs, p, CImageDecoder::EOptionNone);
             iRaw = new (ELeave) CFbsBitmap;
             User::LeaveIfError(iRaw->Create(iDec->FrameInfo().iOverallSizeInPixels, EColor16M));
         });

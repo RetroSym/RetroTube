@@ -3,8 +3,8 @@
 #include "auth.h"
 #include "textconv.h"
 #include "log.h"
+#include "storage.h"
 
-_LIT(KCookieDirNote, "No sign-in cookie in E:\\Data\\RetroTube\\cookie.txt");
 
 // ------------------------------------------------------------------ setup
 CService* CService::NewL(RFs& aFs, const TDesC& aDataDir, MServiceObserver& aObs, const TDesC8& aVersion)
@@ -326,10 +326,12 @@ TInt CService::CreatePlaylist(const TDesC& aTitle, const TDesC8& aVideoId)
 TInt CService::SignIn()
 {
     NEWJOB(EReqAccount);
-    yt::Str ck = auth::ReadCookieFile(iFs, KCookieFile);
+    TFileName cp;
+    StorageFindUserFile(iFs, KCookieNoDrive, cp);
+    yt::Str ck = auth::ReadCookieFile(iFs, cp);
     if (ck.empty()) {
         j->iStage = -1;
-        j->iErr = "No sign-in cookie in E:\\Data\\RetroTube\\cookie.txt";
+        j->iErr = "No sign-in cookie in Data\\RetroTube\\cookie.txt (memory card or phone)";
         return Submit(j);
     }
     iSession->SetCookie(ck);
@@ -340,7 +342,8 @@ void CService::SignOut()
 {
     iSession->SetCookie(yt::Str());
     iAccount = yt::Account();
-    iFs.Delete(KCookieFile);
+    TFileName cp;
+    while (StorageFindUserFile(iFs, KCookieNoDrive, cp) && iFs.Delete(cp) == KErrNone) {}
 }
 
 // ------------------------------------------------------------------ sending

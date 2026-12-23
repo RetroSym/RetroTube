@@ -56,7 +56,7 @@ CSettings* CSettings::NewL(RFs& aFs, const TDesC& aDir)
     s->iFile.Append(KSettingsFile);
     s->iVolumeStep = 5; s->iRepeat = 0; s->iShuffle = EFalse; s->iAutoplay = ETrue;
     s->iRomanize = EFalse; s->iHighQuality = ETrue; s->iSleepMin = 0; s->iIap = 0; s->iSessionAt = 0;
-    s->iStartOn = 0; s->iLastOffline = EFalse; s->iResumeMs = 0;
+    s->iStartOn = 0; s->iLastOffline = EFalse; s->iOfflineMode = EFalse; s->iResumeMs = 0;
     s->iSortLiked = 0; s->iSortOther = 0; s->iVideoHeight = 360;
     s->LoadL();
     if (s->iMusicDirs.Count() == 0) s->SetMusicDirsDefault();
@@ -72,6 +72,7 @@ void CSettings::SetMusicDirsDefault()
     iMusicDirs.Append(_L("F:\\Music\\").Alloc());
     iMusicDirs.Append(_L("E:\\Music\\").Alloc());
     iMusicDirs.Append(_L("E:\\Sounds\\Digital\\").Alloc());
+    iMusicDirs.Append(_L("F:\\Sounds\\Digital\\").Alloc());   // phones without E: (603): the card is F:
 }
 
 void CSettings::AddMusicDirL(const TDesC& aDir)
@@ -125,6 +126,7 @@ void CSettings::LoadL()
         else if (KeyIs(k, "session_at")) iSessionAt = n;
         else if (KeyIs(k, "start_on")) iStartOn = n == 1 ? 1 : 0;
         else if (KeyIs(k, "last_offline")) iLastOffline = n != 0;
+        else if (KeyIs(k, "offline_mode")) iOfflineMode = n != 0;
         else if (KeyIs(k, "resume_ms")) iResumeMs = Max(0, n);
         else if (KeyIs(k, "sort_liked")) iSortLiked = Max(0, Min(5, n));
         else if (KeyIs(k, "sort_other")) iSortOther = Max(0, Min(5, n));
@@ -161,6 +163,7 @@ void CSettings::SaveL()
     PUTN("autoplay", iAutoplay ? 1 : 0); PUTN("romanize", iRomanize ? 1 : 0); PUTN("hq", iHighQuality ? 1 : 0);
     PUTN("sleep", iSleepMin); PUTN("iap", iIap); PUTN("session_at", iSessionAt);
     PUTN("start_on", iStartOn); PUTN("last_offline", iLastOffline ? 1 : 0); PUTN("resume_ms", iResumeMs);
+    PUTN("offline_mode", iOfflineMode ? 1 : 0);
     PUTN("sort_liked", iSortLiked); PUTN("sort_other", iSortOther);
     PUTN("video_height", iVideoHeight);
     #undef PUTN

@@ -1,5 +1,6 @@
-// Tiny shared logger: E:\retrotube_log.txt (header only, thread-safe: no shared
-// state, each call opens its own RFs/RFile and appends one line).
+// Tiny shared logger: retrotube_log.txt in the root of E:, else F: (a phone without mass
+// memory), else C:\data\ (header only, thread-safe: each call opens its own RFs/RFile and
+// appends one line; the drive is looked up once).
 //   LogLine("text");  LogF("net %d ms", ms);  (Symbian format: %d %u %x %s(char*) %S(TDesC8*))
 #ifndef YT_LOG_H
 #define YT_LOG_H
@@ -7,7 +8,29 @@
 #include <e32base.h>
 #include <f32file.h>
 
-_LIT(KYtLogPath, "E:\\retrotube_log.txt");
+// E:\retrotube_log.txt, F:\retrotube_log.txt or C:\data\retrotube_log.txt (the first drive with
+// writable media; same order as storage.h). ui_log.cpp writes the same file.
+static inline const TDesC& YtLogPath(RFs& aFs)
+{
+    static TBuf<32> path;
+    if (path.Length()) return path;
+    TBuf<32> p(_L("C:\\data\\retrotube_log.txt"));
+    TInt drv;
+    TDriveInfo di;
+    static const TText order[2] = { 'E', 'F' };
+    for (TInt i = 0; i < 2; i++) {
+        if (RFs::CharToDrive(TChar(order[i]), drv) != KErrNone) continue;
+        if (aFs.Drive(di, drv) != KErrNone) continue;
+        if (di.iType == EMediaNotPresent || di.iType == EMediaUnknown || di.iType == EMediaRom) continue;
+        if (di.iMediaAtt & (KMediaAttWriteProtected | KMediaAttLocked)) continue;
+        p.Zero();
+        p.Append(TChar(order[i]));
+        p.Append(_L(":\\retrotube_log.txt"));
+        break;
+    }
+    path.Copy(p);              // two threads may both get here: they write the same text
+    return path;
+}
 
 static inline void LogLine(const char* aText)
 {
@@ -25,8 +48,8 @@ static inline void LogLine(const char* aText)
     RFile f;
     TInt err = KErrInUse;
     for (TInt i = 0; i < 5 && err == KErrInUse; i++) {
-        err = f.Open(fs, KYtLogPath, EFileWrite | EFileShareAny);
-        if (err == KErrNotFound) err = f.Create(fs, KYtLogPath, EFileWrite | EFileShareAny);
+        err = f.Open(fs, YtLogPath(fs), EFileWrite | EFileShareAny);
+        if (err == KErrNotFound) err = f.Create(fs, YtLogPath(fs), EFileWrite | EFileShareAny);
         if (err == KErrInUse) User::After(2000);
     }
     if (err == KErrNone) {

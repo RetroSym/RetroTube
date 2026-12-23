@@ -15,6 +15,8 @@
 #include "log.h"
 #include "ui_log.h"
 #include "auth.h"
+#include "storage.h"
+#include "lsearch.h"
 
 // list page keys (MUiHost::HostListL)
 enum TListKey
@@ -24,15 +26,16 @@ enum TListKey
     EKeyLocalHub, EKeyLocalSel, EKeyYtHistory, EKeyVideos
     };
 // extra library rows (beside TUiLibKey)
-enum { ELibYtLiked = 20, ELibYtAlbums, ELibYtArtists, ELibYtSongs, ELibSignIn, ELibYtHistory, ELibVideos };
+enum { ELibYtLiked = 20, ELibYtAlbums, ELibYtArtists, ELibYtSongs, ELibSignIn, ELibYtHistory, ELibVideos, ELibGoOnline };
 // settings rows (KSetBench / KSetExit come from ui_page.h)
 enum TSetKey
     {
     ESkSignIn = 1, ESkSignOut, ESkLb, ESkAutoplay, ESkSleep, ESkRomanize, ESkMusicDirs, ESkRescan,
-    ESkDlDir, ESkRetryDl, ESkClear, ESkAp, ESkFake, ESkAbout, ESkStartOn, ESkQuality
+    ESkDlDir, ESkRetryDl, ESkClear, ESkAp, ESkFake, ESkAbout, ESkStartOn, ESkQuality,
+    ESkOffline, ESkStorage
     };
 
-_LIT(KCookieHint, "Put cookie.txt in E:\\Data\\RetroTube, then tap");
+_LIT(KCookieHint, "Put cookie.txt in Data\\RetroTube on the card, then tap");
 
 static void ResetShelves(TAny* aPtr) { static_cast<RPointerArray<CUiShelf>*>(aPtr)->ResetAndDestroy(); }
 static void ResetItems(TAny* aPtr) { static_cast<RPointerArray<CUiItem>*>(aPtr)->ResetAndDestroy(); }
@@ -84,7 +87,7 @@ CRealModel::CRealModel(RFs& aFs) : iFs(aFs), iFg(ETrue), iChip(-1), iLastSec(-1)
 void CRealModel::ConstructL()
     {
     LogLine("boot: model service");
-    iSvc = CService::NewL(iFs, KDataDirDefault, *this, _L8(RT_VERSION));
+    iSvc = CService::NewL(iFs, StorageDataDir(), *this, _L8(RT_VERSION));
     iSvc->SetThumbObserver(this);
     if (iSvc->HasLocal()) iSvc->Local().SetObserver(this);
     LogLine("boot: model player");
@@ -126,6 +129,7 @@ CRealModel::~CRealModel()
     iChipNames.ResetAndDestroy();
     iSuggest.ResetAndDestroy();
     delete iQuery;
+    delete iLocalQuery;
     delete iDetailId;
     delete iCurrent;
     iQueue.ResetAndDestroy();
@@ -142,6 +146,8 @@ void CRealModel::StartL()
     iPlayer->SetRepeat(st.iRepeat);
     if (st.iShuffle) TRAP_IGNORE(iPlayer->SetShuffleL(ETrue));
     iPlayer->SetAutoplay(st.iAutoplay);
+    iSvc->Hub().Net().SetDisabled(st.iOfflineMode);
+    if (st.iOfflineMode) LogLine("boot: offline mode on, no network");
     iPlayer->SetTagger(this);
     iPlayer->SetExportDir(st.iDownloadDir);
     if (st.iDownloadDir.Length()) LogF("boot: exported %d pending downloads", iPlayer->ExportSaved());
@@ -149,8 +155,9 @@ void CRealModel::StartL()
     TInt err = iPlayer->StartVolumeKeys();
     if (err != KErrNone) LogF("boot: model start volkeys failed %d", err);
     LogF("model: start, volume keys %d, %d local songs", err, iSvc->HasLocal() ? iSvc->Local().Count() : -1);
-    TEntry e;
-    if (iFs.Entry(KCookieFile, e) == KErrNone)
+    TFileName cookie;
+    if (st.iOfflineMode) LogLine("boot: offline mode, no sign-in");
+    else if (StorageFindUserFile(iFs, KCookieNoDrive, cookie))
         {
         LogLine("boot: model start sign-in");
         SignIn(ETrue);
@@ -163,10 +170,11 @@ void CRealModel::StartL()
         LoadHome();
         }
     RestoreResume();
-    // start page: the downloaded videos when the last session had no network
-    if (st.iLastOffline && iHost)
+    // start page: the downloaded videos when the last session had no network or offline mode is on
+    if ((st.iLastOffline || st.iOfflineMode) && iHost)
         {
-        LogLine("boot: start on the downloaded videos (last session offline)");
+        LogF("boot: start on the downloaded videos (last offline %d, offline mode %d)", st.iLastOffline,
+             st.iOfflineMode);
         iOfflineSwitched = ETrue;
         TRAP_IGNORE(LibraryL(ELibVideos));
         }
@@ -245,6 +253,143 @@ void CRealModel::Notify(TInt aWhat, TInt aFeed)
 void CRealModel::Toast(const TDesC& aText)
     {
     if (iHost && iFg) iHost->HostToast(aText);
+    }
+
+// ------------------------------------------------------------------ offline mode
+TBool CRealModel::OfflineMode() const
+    {
+    return iSvc && iSvc->Settings().iOfflineMode;
+    }
+
+// offline mode: the online pages (Home, Subscriptions, search, channels, related) show one calm note
+// instead of trying the network, and no toast pops up for them
+TBool CRealModel::OfflineFeed(TInt aFeed)
+    {
+    if (!OfflineMode()) return EFalse;
+    if (aFeed == EFeedRelated)
+        {
+        RPointerArray<CUiShelf> none;
+        SetFeed(aFeed, none, ELoadOk);       // the Related tab is just empty
+        return ETrue;
+        }
+    SetFeedError(aFeed, _L("Offline mode is on. "),
+                 _L("Your downloaded videos are in the You tab. Turn offline mode off in Settings to go online."));
+    return ETrue;
+    }
+
+void CRealModel::OfflineToast()
+    {
+    if (OfflineMode()) return;
+    TTime now;
+    now.UniversalTime();
+    TTimeIntervalSeconds ago;
+    if (iOfflineToastAt.Int64() != 0 && now.SecondsFrom(iOfflineToastAt, ago) == KErrNone && ago.Int() >= 0 &&
+        ago.Int() < 60)
+        return;                              // said less than a minute ago: not on every page
+    iOfflineToastAt = now;
+    Toast(_L("Offline: no network"));
+    }
+
+void CRealModel::SetOfflineModeL(TBool aOn)
+    {
+    CSettings& st = iSvc->Settings();
+    if ((st.iOfflineMode != 0) == (aOn != 0)) return;
+    st.iOfflineMode = aOn;
+    st.Save();
+    iSvc->Hub().Net().SetDisabled(aOn);
+    LogF("offline mode %d", aOn ? 1 : 0);
+    if (aOn)
+        {
+        for (TInt f = 0; f < EFeedCount; f++)
+            if (f != EFeedRelated && (iState[f] == ELoadBusy || iState[f] == ELoadError)) OfflineFeed(f);
+        Toast(_L("Offline mode on: only your downloaded videos"));
+        }
+    else
+        {
+        st.iLastOffline = EFalse;
+        st.Save();
+        iOfflineSwitched = EFalse;
+        Toast(_L("Offline mode off"));
+        ReloadRoots();
+        TFileName cookie;
+        if (!iSvc->SignedIn() && StorageFindUserFile(iFs, KCookieNoDrive, cookie)) SignIn(ETrue);
+        }
+    Notify(EChgLibrary);
+    Notify(EChgFeed, -1);
+    }
+
+// ------------------------------------------------------------------ search the downloaded videos
+// The search button searches the downloaded videos in offline mode and on the Downloaded videos
+// page (and on its own results page); everywhere else it opens the online search.
+TBool CRealModel::LocalSearchHere()
+    {
+    if (OfflineMode()) return ETrue;
+    if (!iHost || iHost->HostPageType() != EPageList) return EFalse;
+    TInt k = iHost->HostPageKey();
+    return k == KKeyVideosList || k == KKeyVideosSearch;
+    }
+
+void CRealModel::LocalSearchL()
+    {
+    TBuf<128> q;
+    if (iLocalQuery) q.Copy(iLocalQuery->Left(q.MaxLength()));
+    if (!QueryText(_L("Search downloaded videos"), q)) return;
+    q.Trim();
+    if (q.Length() == 0) return;
+    HBufC* nq = q.AllocL();
+    delete iLocalQuery;
+    iLocalQuery = nq;
+    TBool replace = iHost && iHost->HostPageType() == EPageList && iHost->HostPageKey() == KKeyVideosSearch;
+    RPointerArray<CUiItem> items;
+    CleanupStack::PushL(TCleanupItem(ResetItems, &items));
+    LocalSearchItemsL(items);
+    TBuf<140> title(_L("Search: "));
+    title.Append(iLocalQuery->Left(title.MaxLength() - title.Length()));
+    if (iHost) iHost->HostListL(title, _L("No downloaded video matches that. Tap the search button to try other words."),
+                                items, KKeyVideosSearch, replace);
+    CleanupStack::PopAndDestroy();          // items
+    }
+
+struct TLocHit { CUiItem* iItem; TInt iScore; TInt iOrder; };
+static TInt HitOrder(const TLocHit& a, const TLocHit& b)
+    {
+    if (a.iScore != b.iScore) return b.iScore - a.iScore;    // best first
+    return a.iOrder - b.iOrder;                               // then as listed (newest first)
+    }
+static TPtrC Or(const HBufC* aB) { return aB ? TPtrC(*aB) : TPtrC(KNullDesC); }
+
+// downloaded videos whose title or channel holds every word of iLocalQuery, best first
+void CRealModel::LocalSearchItemsL(RPointerArray<CUiItem>& aItems)
+    {
+    if (!iLocalQuery || iLocalQuery->Length() == 0) return;
+    const TDesC& q = *iLocalQuery;
+    RPointerArray<CUiItem> all;
+    CleanupStack::PushL(TCleanupItem(ResetItems, &all));
+    VideoIndexItemsL(all);
+    RArray<TLocHit> hits;
+    CleanupClosePushL(hits);
+    for (TInt i = 0; i < all.Count(); i++)
+        {
+        TPtrC title = Or(all[i]->iTitle);
+        TPtrC sub = Or(all[i]->iSub);
+        const yt::UChar* f[2] = { title.Ptr(), sub.Ptr() };
+        int n[2] = { title.Length(), sub.Length() };
+        if (!yt::LocalMatch(q.Ptr(), q.Length(), f, n, 2)) continue;
+        TLocHit h;
+        h.iItem = all[i];
+        h.iScore = yt::LocalScore(q.Ptr(), q.Length(), title.Ptr(), title.Length());
+        h.iOrder = i;
+        hits.AppendL(h);
+        }
+    hits.Sort(TLinearOrder<TLocHit>(HitOrder));
+    for (TInt i = 0; i < hits.Count(); i++)
+        {
+        TInt at = all.Find(hits[i].iItem);
+        aItems.AppendL(hits[i].iItem);
+        if (at >= 0) all.Remove(at);         // now owned by aItems
+        }
+    CleanupStack::PopAndDestroy(&hits);
+    CleanupStack::PopAndDestroy();           // all: the videos that did not match
     }
 
 // ------------------------------------------------------------------ glue
@@ -382,6 +527,7 @@ const TDesC& CRealModel::FeedError(TInt aFeed)
 
 void CRealModel::LoadHome()
     {
+    if (OfflineFeed(EFeedHome)) return;     // offline mode: a note, no network
     if (!iStarted)
         {
         // the first page asks while the app is still starting, before the cookie is read:
@@ -398,7 +544,7 @@ void CRealModel::LoadHome()
         {
         // YouTube gives a signed-out visitor an empty home feed: say what to do instead
         SetFeedError(EFeedHome, _L("Search works without an account. For your home feed, put cookie.txt in "
-                                   "E:\\Data\\RetroTube and tap You, then Sign in."), KNullDesC);
+                                   "Data\\RetroTube on the card and tap You, then Sign in."), KNullDesC);
         return;
         }
     TPtrC8 chip(KNullDesC8);
@@ -410,6 +556,7 @@ void CRealModel::LoadHome()
 
 void CRealModel::Request(TInt aFeed, const CUiItem* aItem, const TDesC& aQuery, TInt aFilter)
     {
+    if (OfflineFeed(aFeed)) return;     // offline mode: a note, no network
     if (iSvc->Hub().Net().Offline()) iSvc->Hub().Net().RetryNow();   // asked by the user: try once now
     switch (aFeed)
         {
@@ -516,6 +663,7 @@ TInt CRealModel::Strings(TInt aWhich, const RPointerArray<HBufC>*& aOut)
 void CRealModel::ReloadRoots()
     {
     LoadHome();
+    if (OfflineMode()) return;
     if (iState[EFeedExplore] != ELoadNone) Busy(EFeedExplore, iSvc->Explore());
     }
 
@@ -832,7 +980,7 @@ void CRealModel::ServiceError(TInt aReq, TReqKind aKind, const TDesC& aMsg)
         {
         iCommentsReq = 0;
         iCommentsState = ELoadError;
-        TPtrC why(offline ? TPtrC(_L("Offline: no network")) : TPtrC(aMsg));
+        TPtrC why(OfflineMode() ? TPtrC(_L("Offline mode is on")) : offline ? TPtrC(_L("Offline: no network")) : TPtrC(aMsg));
         HBufC* m = why.Alloc();
         if (m) { delete iCommentsMsg; iCommentsMsg = m; }
         WatchInfo();
@@ -841,6 +989,11 @@ void CRealModel::ServiceError(TInt aReq, TReqKind aKind, const TDesC& aMsg)
     for (TInt f = 0; f < EFeedCount; f++)
         if (iReq[f] == aReq)
             {
+            if (OfflineMode())
+                {
+                OfflineFeed(f);
+                return;
+                }
             if (offline)
                 {
                 SetFeedError(f, _L("Offline: no network. "), _L("Your downloaded videos are in the You tab."));
@@ -896,7 +1049,7 @@ void CRealModel::ServiceError(TInt aReq, TReqKind aKind, const TDesC& aMsg)
     else if (aKind == EReqPlaylistAdd) t.Copy(_L("Not added: "));
     else if (aKind == EReqPlaylistCreate) t.Copy(_L("Could not make it: "));
     else return;                                  // suggestions etc.
-    if (offline) { Toast(_L("Offline: no network")); return; }   // one short line, no details
+    if (offline) { OfflineToast(); return; }   // one short line, no details, not on every page
     t.Append(aMsg.Left(t.MaxLength() - t.Length()));
     Toast(t);
     }
@@ -2026,6 +2179,7 @@ void CRealModel::LibraryL(TInt aArg)
         break;
         }
     case ELibSignIn: SignIn(EFalse); break;
+    case ELibGoOnline: SetOfflineModeL(EFalse); if (iHost) iHost->HostRefresh(); break;
     case ELibSettings: if (iHost) iHost->HostOpenL(EPageSettings, NULL); break;
     default: break;
         }
@@ -2040,7 +2194,9 @@ TBool CRealModel::RowsL(TInt aPage, RPointerArray<CUiRow>& aRows)
     if (aPage == EPageLibrary)
         {
         TITLE(_L("YouTube account"));
-        if (iSvc->SignedIn())
+        if (OfflineMode())
+            ROW(ELibGoOnline, _L("Offline mode is on"), _L("Tap to go online"), EIcExploreO)
+        else if (iSvc->SignedIn())
             {
             ROW(ELibYtHistory, _L("History"), _L("What you watched"), EIcQueue);
             ROW(ELibYtAlbums, _L("Watch later"), KNullDesC, EIcLibrary);
@@ -2085,6 +2241,12 @@ TBool CRealModel::RowsL(TInt aPage, RPointerArray<CUiRow>& aRows)
     TITLE(_L("Text"));
     ROW(ESkRomanize, _L("Romanise titles"), st.iRomanize ? _L("On: Indic scripts in Latin letters") : _L("Off"), EIcVideo);
     TITLE(_L("Storage and network"));
+    ROW(ESkOffline, _L("Offline mode"), st.iOfflineMode ? _L("On: only downloaded videos, no network") :
+        _L("Off: YouTube and your downloaded videos"), EIcExploreO);
+    sub.Copy(_L("App data and thumbnails: "));
+    sub.Append(StorageDataDir());
+    if (StorageDrive() == 'C') sub.Append(_L(" (no memory card: small caches)"));
+    ROW(ESkStorage, _L("Storage"), sub, EIcLibrary);
     {
     TFileName dir;
     CVideoFetch::YtDir(iFs, dir);
@@ -2347,6 +2509,17 @@ void CRealModel::SettingL(TInt aArg)
         break;
         }
     case ESkAp: AccessPointL(); break;
+    case ESkOffline:
+        SetOfflineModeL(!st.iOfflineMode);
+        break;
+    case ESkStorage:
+        {
+        TBuf<100> t;
+        t.Copy(_L("Data on "));
+        t.Append(StorageDataDir());
+        Toast(t);
+        break;
+        }
     case ESkStartOn:
         st.iStartOn = st.iStartOn ? 0 : 1;
         st.Save();
@@ -2355,15 +2528,17 @@ void CRealModel::SettingL(TInt aArg)
     case ESkFake:
         {
         TEntry e;
-        if (iFs.Entry(KFakeUiFlag, e) == KErrNone)
+        TFileName flag(StorageDataDir());
+        flag.Append(KFakeUiName);
+        if (iFs.Entry(flag, e) == KErrNone)
             {
-            iFs.Delete(KFakeUiFlag);
+            iFs.Delete(flag);
             Toast(_L("UI test mode cancelled"));
             }
         else
             {
             RFile f;
-            if (f.Replace(iFs, KFakeUiFlag, EFileWrite) == KErrNone) f.Close();
+            if (f.Replace(iFs, flag, EFileWrite) == KErrNone) f.Close();
             Toast(_L("UI test mode on the next start (once)"));
             }
         break;
@@ -2396,6 +2571,10 @@ TBool CRealModel::UiAction(TInt aAct, TInt aArg, const CUiItem* aItem)
         TRAP(err, SettingL(aArg));
         break;
     case EActAppMenu: TRAP(err, AppMenuL()); break;
+    case EActSearch:
+        if (!LocalSearchHere()) return EFalse;      // the online search page
+        TRAP(err, LocalSearchL());
+        break;
     case EActChip:
         iChip = iChip == aArg ? -1 : aArg;
         LoadHome();
@@ -2458,7 +2637,9 @@ void CRealModel::ThumbPump()
             TBuf<24> id;
             id.Copy(*u);
             const CLocalSong* s = iSvc->HasLocal() ? iSvc->Local().FindId(id) : NULL;
-            if (s && s->iPath && CLocalScan::ExtractCover(iFs, *s->iPath, path) && iUiThumbs) iUiThumbs->FileReady(*u, path);
+            TBool got = s && s->iPath && CLocalScan::ExtractCover(iFs, *s->iPath, path);
+            if (got) iSvc->Thumbs().NoteWrite();
+            if (got && iUiThumbs) iUiThumbs->FileReady(*u, path);
             else if (iUiThumbs) iUiThumbs->FileFailed(*u);
             }
         else iSvc->Thumbs().Fetch(*u);

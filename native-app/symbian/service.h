@@ -58,7 +58,7 @@ class CService : public CBase, public MNetClient, public MSessionWaiter, public 
                  public MLocalScanObserver
 {
 public:
-    // aDataDir e.g. KDataDirDefault. aObs is called for every result. aThumbObs may be NULL until SetThumbObserver.
+    // aDataDir e.g. StorageDataDir() (storage.h). aObs is called for every result. aThumbObs may be NULL until SetThumbObserver.
     static CService* NewL(RFs& aFs, const TDesC& aDataDir, MServiceObserver& aObs, const TDesC8& aVersion);
     ~CService();
 

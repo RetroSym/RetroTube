@@ -5,7 +5,6 @@
 #include "ui_log.h"
 #include "log.h"
 
-_LIT(KUiLogE, "E:\\retrotube_log.txt");
 _LIT(KUiLogC, "C:\\data\\retrotube_log.txt");
 const TInt KUiLogMax = 256 * 1024;   // truncated on start when bigger
 
@@ -20,8 +19,9 @@ void UiLogOpen()
     if (fs->Connect() != KErrNone) { delete fs; return; }
     RFile* f = new RFile;
     if (!f) { fs->Close(); delete fs; return; }
-    TInt err = f->Open(*fs, KUiLogE, EFileWrite | EFileShareAny);
-    if (err == KErrNotFound) err = f->Create(*fs, KUiLogE, EFileWrite | EFileShareAny);
+    const TDesC& path = YtLogPath(*fs);    // log.h: E:, else F:, else C:\data
+    TInt err = f->Open(*fs, path, EFileWrite | EFileShareAny);
+    if (err == KErrNotFound) err = f->Create(*fs, path, EFileWrite | EFileShareAny);
     if (err != KErrNone)
         {
         err = f->Open(*fs, KUiLogC, EFileWrite | EFileShareAny);

@@ -1,5 +1,5 @@
 // settings.h: persisted settings (settings.txt) and the library (likes.txt, recent searches)
-// under E:\Data\RetroTube\. Plain "key=value" UTF-8 lines. History / offline lists are owned by
+// in the data folder (storage.h: E:, F: or C: \Data\RetroTube\). Plain "key=value" UTF-8 lines. History / offline lists are owned by
 // CPlayer (history.txt, downloads.txt in the same folder); LoadHistoryL / LoadOfflineL read them.
 #ifndef YT_SETTINGS_H
 #define YT_SETTINGS_H
@@ -7,8 +7,6 @@
 #include <f32file.h>
 #include "queue.h"
 #include "ytstr.h"
-
-_LIT(KDataDirDefault, "E:\\Data\\RetroTube\\");
 
 class CSettings : public CBase
 {
@@ -33,6 +31,7 @@ public:
     TInt iSessionAt;                   // unix seconds the session was fetched
     TInt iStartOn;                     // 0 = Home, 1 = On this phone
     TBool iLastOffline;                // the last session found no network: start on the phone's music
+    TBool iOfflineMode;                // the user's switch: no network at all, only downloaded videos
     TBuf<24> iResumeId;                // last song (local id) and position, restored at start
     TInt iResumeMs;
     TInt iSortLiked;                   // track list sort (CUiPage TSort): liked music / other lists

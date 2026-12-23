@@ -1,7 +1,8 @@
 # RetroTube phone test list (Nokia 808, Belle)
 
-Version under test: see `RT_VERSION` in `symbian/app.hrh` (this list: 0.4.7).
-Every run writes `E:\retrotube_log.txt` from its first line. After a test, copy that file
+Version under test: see `RT_VERSION` in `symbian/app.hrh` (this list: 0.4.8).
+Every run writes `E:\retrotube_log.txt` from its first line (`F:\` or `C:\data\` on a phone
+without an E: drive). After a test, copy that file
 to the PC (or send its last 200 lines) together with the test number and what you saw.
 
 Mark each line: OK / FAIL (what happened) / SKIP.
@@ -135,6 +136,30 @@ Mark each line: OK / FAIL (what happened) / SKIP.
 2. Open it with Wi-Fi still connecting: if Home shows "Could not load", it tries again by
    itself (log: `home: trying again by itself (1)`), up to three times.
 3. Without cookie.txt: Home shows the sign-in hint, as before.
+
+## 2g. Exit, storage, Gallery, offline mode, search downloads (0.4.8)
+1. Exit (Settings > Exit): the app closes at once and the video or sound stops. The log has
+   `exit: asked`. With no network at all, it still closes within 3 s.
+2. Upgrade over 0.4.7 on the 808: the log has `storage: ... -> E:`, Settings > Storage shows
+   `E:\Data\RetroTube\`, and your settings, cookie sign-in and downloaded videos are kept.
+3. Gallery / Photos: no YouTube thumbnails listed any more. At the first start the log has
+   `thumbs: old .jpg cache removed`; thumbnails still show in the app (files are now `.rytn`).
+4. Settings > Storage and network > Offline mode: On. No connection starts (no note from the
+   phone, `net:` lines stop in the log), no "Offline: no network" toasts. Home and
+   Subscriptions say "Offline mode is on", the You tab shows "Offline mode is on / Tap to go
+   online" instead of the account. Downloaded videos still play.
+5. With offline mode on, restart: it starts on Downloaded videos and tries no sign-in. Turn it
+   off: Home loads.
+6. Search downloads: open You > Downloaded videos and tap the search button. Type a word from a
+   title or a channel name: "Search: <words>" lists the downloaded videos that have every word
+   (any order, case and accents ignored). Search again from the results replaces them. On Home
+   and other online pages the search button still searches YouTube; in offline mode it searches
+   the downloads everywhere.
+7. Offline mode off, no network: the "Offline: no network" toast shows at most once a minute
+   while you move between pages.
+8. If you can, on a phone without an E: drive (the card is F:): data goes to
+   `F:\Data\RetroTube\`, cookie.txt is read from there, thumbnails show, the log is
+   `F:\retrotube_log.txt`. No card at all: `C:` and "(no memory card: small caches)".
 
 ## 3. Video menu (the three dots)
 1. Quality: pick 480p. Expect: it downloads again at 480p and resumes near the same spot;

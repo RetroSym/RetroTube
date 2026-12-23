@@ -18,9 +18,12 @@
 class CUiThumbs;
 
 // flag file: present = the next start runs CUiFakeModel + the scroll test once (UI test mode)
-_LIT(KFakeUiFlag, "E:\\Data\\RetroTube\\fakeui.txt");
+_LIT(KFakeUiName, "fakeui.txt");   // in the data folder (StorageDataDir)
 // a detail page whose item id is "CM:<video id>" shows that video's comments
 _LIT8(KCommentsPrefix, "CM:");
+// list page keys of the downloaded videos and of a search over them (beside real_model.cpp's keys)
+const TInt KKeyVideosList = 0x7e01;
+const TInt KKeyVideosSearch = 0x7e02;
 
 class CRealModel;
 // the download job's observer (the watch job uses CRealModel itself)
@@ -206,6 +209,17 @@ private:
     void LocalHubL(RPointerArray<CUiItem>& aItems);
     void LocalSelL(RPointerArray<CUiItem>& aItems, TDes& aTitle);
     void LocalOpenL(const CUiItem& aItem);
+    // offline mode (a setting) and search over the downloaded videos
+    TBool OfflineMode() const;
+    void SetOfflineModeL(TBool aOn);
+    TBool OfflineFeed(TInt aFeed);          // ETrue: offline mode, the feed shows a note instead
+    void OfflineToast();                    // "Offline: no network", at most once a minute
+    TBool LocalSearchHere();                // the search button searches the downloaded videos here
+    void LocalSearchL();
+    void LocalSearchItemsL(RPointerArray<CUiItem>& aItems);
+    void VideoIndexItemsL(RPointerArray<CUiItem>& aItems);   // downloaded videos (videos.txt), newest first
+    HBufC* iLocalQuery;                     // the last search over the downloaded videos
+    TTime iOfflineToastAt;
     CUiItem* LocRowL(TInt aKind, const char* aId, const TDesC& aTitle, const TDesC& aSub, const char* aThumb, TUint32 aColor);
     HBufC8* iLocalSel;                 // the hub row whose list is open
     void SettingL(TInt aArg);

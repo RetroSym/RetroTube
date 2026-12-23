@@ -11,11 +11,12 @@
 #include "ui_thumbs.h"
 #include "ui_log.h"
 #include "real_model.h"
+#include "storage.h"
 
 // CAknAppUiBase::EAknTouchCompatibleFlag of S60 5.0+ (not in the 3.2 SDK):
 // without it Symbian^3/Belle may run the app in touch compatibility mode.
 const TInt KAknTouchCompatibleFlag = 0x00800000;
-_LIT(KNoThumbsFlag, "E:\\Data\\RetroTube\\nothumbs.txt");   // debug: no thumbnails at all
+_LIT(KNoThumbsName, "nothumbs.txt");   // debug, in the data folder: no thumbnails at all
 
 CApaDocument* CYtmApplication::CreateDocumentL() { return new (ELeave) CYtmDocument(*this); }
 TUid CYtmApplication::AppDllUid() const { return KUidRetroYtmN; }
@@ -44,12 +45,16 @@ void CYtmAppUi::ConstructPartsL()
     if (StatusPane()) StatusPane()->MakeVisible(EFalse);
     if (Cba()) Cba()->MakeVisible(EFalse);
     RFs& fs = iEikonEnv->FsSession();
+    StorageInit(fs);                       // data folder on E:, else F:, else C:
+    UiLog(_L("boot: data folder %S"), &StorageDataDir());
     TEntry e;
-    TBool fake = fs.Entry(KFakeUiFlag, e) == KErrNone;
+    TFileName fakeFlag(StorageDataDir());
+    fakeFlag.Append(KFakeUiName);
+    TBool fake = fs.Entry(fakeFlag, e) == KErrNone;
     if (fake)
         {
         UiLog(_L("UI test mode (fake model), once: the next start is the real app"));
-        fs.Delete(KFakeUiFlag);
+        fs.Delete(fakeFlag);
         iModel = CUiFakeModel::NewL();
         iThumbSource = CUiStubThumbSource::NewL(fs);
         iView = CUiView::NewL(*iModel, iThumbSource, fs);
@@ -62,7 +67,9 @@ void CYtmAppUi::ConstructPartsL()
         UiLog(_L("boot: view construct"));
         iView = CUiView::NewL(*iReal, iReal, fs);
         iReal->SetThumbs(&iView->Thumbs());
-        if (fs.Entry(KNoThumbsFlag, e) == KErrNone)
+        TFileName noThumbs(StorageDataDir());
+        noThumbs.Append(KNoThumbsName);
+        if (fs.Entry(noThumbs, e) == KErrNone)
             {
             UiLog(_L("thumbs: disabled (nothumbs.txt)"));
             iView->Thumbs().SetDisabled(ETrue);

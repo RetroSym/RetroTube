@@ -19,7 +19,7 @@ when YouTube changes.
 - Downloads videos to the memory card (`F:\YT`).
 - Optional sign-in with a `cookie.txt` from your browser for your own feeds.
 - Picks a working access point by itself (tries each saved connection in turn).
-- Logs to `E:\retrotube_log.txt` to help find problems.
+- Logs to `E:\retrotube_log.txt` (F: or C:\data\ without E:) to help find problems.
 
 ## Requirements and install
 
@@ -28,11 +28,12 @@ when YouTube changes.
 - Install `RetroTube-Native-<version>.sis` from the releases page to E:. It is self-signed:
   allow installs of all software in App. mgr. settings.
 - Optional sign-in: put your browser's youtube.com cookies in `cookie.txt` (Netscape format)
-  in `E:\Data\RetroTube\` on the phone, then You > Sign in. The app never writes the cookie to its log.
+  in `E:\Data\RetroTube\` on the phone (`F:\Data\RetroTube\` on a phone without an E: drive),
+  then You > Sign in. The app never writes the cookie to its log.
 
 ## Version history
 
-Status: 0.4.7. 0.1.0 ran on the 808 (search and watching). 0.2.0 streams while it loads and
+Status: 0.4.8. 0.1.0 ran on the 808 (search and watching). 0.2.0 streams while it loads and
 seeks while playing. 0.3.0 looks like the Android YouTube app: a new icon, big 16:9 video cards
 with the channel picture on Home, Subscriptions, search and channels, 16:9 rows in playlists and
 the library, round channel pictures, and the Home / Subscriptions / You tabs. 0.4.0 does the same
@@ -59,7 +60,13 @@ in place (the first page asked for it before the start had read the cookie, so i
 sign-in hint until Retry), and when Home fails on a network error it tries again by itself after
 8, 16 and 24 s. 0.4.7: new app UID 0xE7A3D50E, because 0xE7A3D509 already belonged to another app
 (RetroGallery). Remove RetroTube 0.4.6 or older from the phone before installing 0.4.7.
-0.2.0 to 0.4.2 ran on the phone; 0.4.3 to 0.4.6 have not yet. The phone test list is `native-app/TEST.md`.
+0.4.8 brings over RetroYTM 0.2.35's fixes: Exit closes the app (it used to stay open), the app's
+data goes to `\Data\RetroTube\` on E:, else F: (phones without E:), else C: with small caches,
+thumbnails are cached as `.rytn` files so the Gallery no longer lists them, Settings has an
+Offline mode (no network at all, start on the downloaded videos), the search button on the
+Downloaded videos page searches them by title and channel, and the "Offline: no network" note
+shows at most once a minute.
+0.2.0 to 0.4.2 ran on the phone; 0.4.3 to 0.4.8 have not yet. The phone test list is `native-app/TEST.md`.
 
 - `native-app/core/` portable C++98: JSON, InnerTube requests and parsers (`ytv`), the
   fragmented-MP4 H.264 + AAC joiner (`mp4`), plus RetroYTM's `ytm`, `hls`, `id3`, `translit`.
@@ -103,7 +110,7 @@ plays in sync and seeks in the phone's own Videos app. Everything below still ne
 - Memory with many large 16:9 thumbnails (about 250 KB each; at most 12 large ones are kept,
   older ones are decoded again from the cached file).
 
-Known gaps in 0.4.7: Home has no topic chips, the You tab has no history row, Share and Clip
+Known gaps in 0.4.8: Home has no topic chips, the You tab has no history row, Share and Clip
 are not on the watch screen, comments
 show without replies (the first 20 only, no "more"), tapping the channel on the watch screen still
 stops the video (no mini player yet), a streamed video is not kept in the cache (only Download video keeps it),

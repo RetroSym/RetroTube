@@ -15,6 +15,7 @@
 #include "rtls.h"
 #include "net.h"
 #include "log.h"
+#include "storage.h"
 #include "ui_log.h"
 
 enum { ST_FREE = 0, ST_QUEUED, ST_RUNNING, ST_DELIVER, ST_RELEASE };
@@ -73,6 +74,7 @@ struct TNetImpl {
     volatile TInt iMaxBody;
     volatile TInt iOffline;        // 1 = the last connection start failed
     volatile TInt iRetryNow;       // UI asks: skip the back-off once
+    volatile TInt iDisabled;       // offline mode (a setting): never start a connection
     TInt iLastMs;
     TBool iLastReused;
     CNet* iOwner;
@@ -204,8 +206,8 @@ void CWorker::StopNet()
     iConnUp = EFalse;
 }
 
-_LIT(KIapOverride, "E:\\retrotube_iap.txt");
-_LIT(KIapLast, "E:\\Data\\RetroTube\\iap.txt");
+_LIT(KIapOverride, "\\retrotube_iap.txt");          // user file on E:, F: or C: (StorageFindUserFile)
+_LIT(KIapLast, "\\Data\\RetroTube\\iap.txt");      // on the data drive (StoragePath)
 
 TInt CWorker::ReadIntFile(const TDesC& aPath)
 {
@@ -272,7 +274,8 @@ static void ScanIapsL(CCommsDatabase* aDb, TIapScan& aOut)
 void CWorker::ListIaps(TInt aRequested, TIapList& aOut)
 {
     aOut.iN = 0;
-    aOut.Add(ReadIntFile(KIapOverride), "override file");
+    TFileName ov;
+    aOut.Add(StorageFindUserFile(iFs, KIapOverride, ov) ? ReadIntFile(ov) : 0, "override file");
     aOut.Add(aRequested, "chosen in settings");
     TUint count = 0;
     if (iConn.Open(iSs) == KErrNone) {
@@ -286,7 +289,9 @@ void CWorker::ListIaps(TInt aRequested, TIapList& aOut)
         iConn.Close();
     }
     TIapScan sc;
-    sc.iLast = ReadIntFile(KIapLast); sc.iLastOk = 0; sc.iWlanN = 0; sc.iOtherN = 0;
+    TFileName lastPath;
+    StoragePath(KIapLast, lastPath);
+    sc.iLast = ReadIntFile(lastPath); sc.iLastOk = 0; sc.iWlanN = 0; sc.iOtherN = 0;
     CCommsDatabase* db = NULL;
     TRAPD(err, db = CCommsDatabase::NewL(EDatabaseTypeIAP));
     if (err == KErrNone) {
@@ -320,6 +325,12 @@ TInt CWorker::OpenConn()
 TInt CWorker::StartNet()
 {
     iFreshConn = EFalse;
+    if (iM->iDisabled) {
+        // offline mode: no connection at all, so the phone never shows a connection note
+        StopNet();
+        iM->iOffline = 1;
+        return KErrNotReady;
+    }
     if (iConnUp && iConnIap == iJob->iIap) return KErrNone;
     StopNet();
     // offline: fail fast instead of starting (and maybe waiting on) a connection for every request
@@ -384,9 +395,11 @@ TInt CWorker::StartNet()
     iFreshConn = ETrue;
     LogF("net: connection up, IAP %d", iap);
     if (iap > 0) {
-        iFs.MkDirAll(KIapLast);
+        TFileName lp;
+        StoragePath(KIapLast, lp);
+        iFs.MkDirAll(lp);
         RFile f;
-        if (f.Replace(iFs, KIapLast, EFileWrite) == KErrNone) {
+        if (f.Replace(iFs, lp, EFileWrite) == KErrNone) {
             TBuf8<16> b;
             b.AppendNum(iap);
             f.Write(b);
@@ -909,9 +922,27 @@ CNet::~CNet()
             iImpl->iQuit = 1;
             for (TInt i = 0; i < KMaxJobs; i++) iImpl->iJobs[i].iCancel = 1;
             iImpl->iSem.Signal();
+            // wait for the worker, at most 3 s: a connection start that hangs must not keep the
+            // app from closing (Exit), so then the worker is ended
             TRequestStatus st;
             iImpl->iThread.Logon(st);
-            User::WaitForRequest(st);
+            RTimer t;
+            if (t.CreateLocal() == KErrNone) {
+                TRequestStatus ts;
+                t.After(ts, 3000000);
+                User::WaitForRequest(st, ts);
+                if (st == KRequestPending) {
+                    LogLine("net: worker did not stop in 3 s, ending it");
+                    iImpl->iThread.Kill(KErrCancel);
+                    User::WaitForRequest(st);          // (ts has completed: its signal is used)
+                } else {
+                    t.Cancel();
+                    User::WaitForRequest(ts);
+                }
+                t.Close();
+            } else {
+                User::WaitForRequest(st);
+            }
             iImpl->iThread.Close();
         }
         for (TInt i = 0; i < KMaxJobs; i++) {
@@ -1097,8 +1128,14 @@ void CNet::SetIap(TInt aIap) { iImpl->iIap = aIap; }
 void CNet::SetMaxBody(TInt aBytes) { iImpl->iMaxBody = aBytes; }
 TInt CNet::LastMs() const { return iImpl->iLastMs; }
 TBool CNet::LastReused() const { return iImpl->iLastReused; }
-TBool CNet::Offline() const { return iImpl->iOffline != 0; }
-void CNet::RetryNow() { iImpl->iRetryNow = 1; iImpl->iOffline = 0; }
+TBool CNet::Offline() const { return iImpl->iOffline != 0 || iImpl->iDisabled != 0; }
+void CNet::RetryNow() { if (iImpl->iDisabled) return; iImpl->iRetryNow = 1; iImpl->iOffline = 0; }
+void CNet::SetDisabled(TBool aOff)
+{
+    iImpl->iDisabled = aOff ? 1 : 0;
+    if (!aOff) { iImpl->iRetryNow = 1; iImpl->iOffline = 0; }   // back online: try at once
+}
+TBool CNet::Disabled() const { return iImpl->iDisabled != 0; }
 
 TInt CNet::Pending() const
 {

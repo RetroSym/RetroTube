@@ -9,7 +9,7 @@
 #include "ui_engine.h"
 
 static const TInt KQualityCap = 720;
-static const TInt EKeyVideosList = 0x7e01;  // list key of the downloaded videos page (beside real_model.cpp's keys)        // the quality picker offers up to this
+static const TInt EKeyVideosList = KKeyVideosList;  // list key of the downloaded videos page (real_model.h)        // the quality picker offers up to this
 
 static void ResetVideoItems(TAny* aPtr) { static_cast<RPointerArray<CUiItem>*>(aPtr)->ResetAndDestroy(); }
 
@@ -563,11 +563,22 @@ void CRealModel::NoteDownloadL(const CUiItem& aItem)
 
 void CRealModel::VideosListL()
 {
+    RPointerArray<CUiItem> items;
+    CleanupStack::PushL(TCleanupItem(ResetVideoItems, &items));
+    VideoIndexItemsL(items);
+    if (iHost) iHost->HostListL(_L("Downloaded videos"),
+                                _L("No downloaded videos yet. Open a video, tap the three dots, then Download video."),
+                                items, EKeyVideosList, EFalse);
+    CleanupStack::PopAndDestroy();
+}
+
+// the videos in videos.txt that are still on the phone, newest first, each id once
+void CRealModel::VideoIndexItemsL(RPointerArray<CUiItem>& aItems)
+{
     TFileName p;
     CVideoFetch::YtDir(iFs, p);
     p.Append(KVideoIndex);
-    RPointerArray<CUiItem> items;
-    CleanupStack::PushL(TCleanupItem(ResetVideoItems, &items));
+    RPointerArray<CUiItem>& items = aItems;
     RFile f;
     if (f.Open(iFs, p, EFileRead | EFileShareReadersOnly) == KErrNone) {
         CleanupClosePushL(f);
@@ -603,10 +614,6 @@ void CRealModel::VideosListL()
             if (items.Append(it) != KErrNone) { delete it; break; }
         }
     }
-    if (iHost) iHost->HostListL(_L("Downloaded videos"),
-                                _L("No downloaded videos yet. Open a video, tap the three dots, then Download video."),
-                                items, EKeyVideosList, EFalse);
-    CleanupStack::PopAndDestroy();
 }
 
 // ------------------------------------------------------------------ the list under the video
