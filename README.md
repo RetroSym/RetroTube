@@ -108,6 +108,9 @@ when `native-app/tests/data/fixtures_signed_in/` is absent.
 
 The S60 SDK is not part of this repository (licence).
 
+Parts you can reuse on their own: [ytm-core-cpp](https://github.com/RetroSym/ytm-core-cpp) (the
+portable core) and [retrotls-s60](https://github.com/RetroSym/retrotls-s60) (HTTPS for old Symbian).
+
 ## Tested and not tested
 
 Tested on the 808 with 0.5.x, without an account: Home and its chips, search, watching, seeking,
