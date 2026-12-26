@@ -84,6 +84,7 @@ CUiPage::~CUiPage()
     {
     ClearBlocks();
     iBlocks.Close();
+    iGpuMap.Close();
     iStrips.Close();
     iTexts.Close();
     iChipX.Close();
@@ -159,6 +160,9 @@ const TDesC& CUiPage::Title() const
 void CUiPage::ClearBlocks()
     {
     iBlocks.Reset();
+    iGpuMap.Reset();
+    iGpuArtist.Set(KNullDesC);
+    iGpuGen++;
     iStrips.ResetAndDestroy();
     iTexts.ResetAndDestroy();
     iChipX.Reset();
@@ -203,6 +207,7 @@ void CUiPage::DoRebuild()
     iTiles->InvalidateAll();
     UpdateMax();
     iScroll.SetPos(pos);
+    GpuBuilt();
     iView.Redraw();
     }
 
@@ -794,6 +799,8 @@ void CUiPage::SetSelect(TBool aOn)
     iSelN = 0;
     iTiles->InvalidateAll();        // rows get / lose their check circles
     UpdateMax();
+    GpuLine();
+    iView.GpuRefresh();
     iView.ChromeChanged();          // the top bar shows the count
     }
 
@@ -814,6 +821,8 @@ void CUiPage::ToggleRow(TInt aSrc)
         const TUiBlock& b = iBlocks[i];
         if (b.iKind == EBItem && b.iAct == 1 && b.iArg == aSrc) { iTiles->Invalidate(b.iY, b.iY + b.iH); break; }
         }
+    GpuLine();
+    iView.GpuRefresh();
     iView.ChromeChanged();
     }
 
@@ -822,6 +831,8 @@ void CUiPage::SelectAll(TBool aOn)
     iSelN = 0;
     for (TInt i = 0; i < iSel.Count(); i++) { iSel[i] = aOn ? 1 : 0; if (aOn) iSelN++; }
     iTiles->InvalidateAll();
+    GpuLine();
+    iView.GpuRefresh();
     iView.ChromeChanged();
     }
 

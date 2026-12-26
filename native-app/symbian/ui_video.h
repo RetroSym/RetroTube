@@ -60,6 +60,9 @@ public:
     virtual void VideoWindowEnded() = 0;
     virtual void VideoSeek(TInt aMs) = 0;       // a position in the whole video
     virtual void VideoPosition(TInt aMs) = 0;   // every half second while playing
+    // the bare picture (ShowBareL): its state, position or message changed; a touch on it
+    virtual void VideoChanged() {}
+    virtual void VideoPointer(const TPointerEvent& /*aEvent: screen position*/) {}
 };
 
 class CVideoScreen : public CCoeControl, public MVideoPlayerUtilityObserver, public MVolKeyObserver,
@@ -76,9 +79,21 @@ public:
     void ShowL(const TDesC& aTitle, const TDesC& aSub);
     void Hide();                                // closes the player, back to portrait
     TBool Shown() const { return iShown; }
+    // Only the moving picture, in a window behind the screens drawn by the graphics chip, which
+    // leave a hole for it and draw everything else. PlaceBare: where, empty = hidden; aTurn 1: the
+    // picture turned a quarter clockwise, 2: the other way (then aRect is the whole screen)
+    void ShowBareL();
+    void PlaceBare(const TRect& aRect, TInt aTurn);
+    TBool Bare() const { return iBare; }
+    const TDesC& Message() const { return iMsg; }
+    TInt LengthMs() const { return TotalMs(); }
+    TBool Loading() const { return iState > EIdle && iState <= EReady; }
+    TBool Failed() const { return iState == EFailed; }
+    void Seek(TInt aMs) { SeekTo(aMs); Changed(); }
+    void Toggle() { TogglePlay(); }
     void SetProgress(const TDesC& aText, TInt aPermille);    // aPermille < 0: no bar
     void SetMessage(const TDesC& aText);       // an error or note in the video area
-    void SetQualityLabel(const TDesC& aText) { iQuality.Copy(aText.Left(iQuality.MaxLength())); DrawDeferred(); }
+    void SetQualityLabel(const TDesC& aText) { iQuality.Copy(aText.Left(iQuality.MaxLength())); Changed(); }
     // The next OpenL plays a window of a stream: it starts at aBaseMs of a video of aTotalMs;
     // aLast: the stream ends with it. A whole file: SetWindow(0, 0, ETrue, EFalse).
     void SetWindow(TInt aBaseMs, TInt aTotalMs, TBool aLast, TBool aStream);
@@ -115,6 +130,7 @@ private:
     void MvpuoPlayComplete(TInt aError);
     void MvpuoEvent(const TMMFEvent& aEvent);
 
+    void Changed() { if (iBare) iObs.VideoChanged(); else DrawDeferred(); }
     void Layout();
     void PlaceVideo();                          // display window + scale for the current layout
     void ShowBars(TBool aOn);
@@ -143,6 +159,8 @@ private:
     CPeriodic* iTick;                           // 500 ms: position, bar hiding
     TState iState;
     TBool iShown;
+    TBool iBare;
+    TInt iTurn;
     TBool iLandscape;
     TBool iBars;                                // the controls show (portrait: always, under the
                                                 // picture; full screen: after a tap, a few seconds)

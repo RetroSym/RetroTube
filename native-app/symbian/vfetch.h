@@ -5,7 +5,8 @@
 //      <dir>tmp\<id>.v / .a); a failed piece is retried twice, a refused first piece moves to
 //      the next client.
 //   3. joins them with core/mp4 (Mp4Muxer::Step from a CIdle, 256 KB a step) into
-//      <dir><id>_<height>p.mp4, then deletes the two pieces files.
+//      <dir><id>_<height>p.mp4, then deletes the two pieces files. A download is made in tmp\ (.part) and
+//      then moved to the YT folder under the video's title (CRealModel::NameDownload).
 // Downloads keep the file in F:\YT\ (E:\YT\ when there is no F: drive).
 // Watching STREAMS (0.2.0): both streams download side by side, and every few seconds of
 // what has arrived is joined into a small MP4 "window" that starts at a keyframe
@@ -58,12 +59,19 @@ public:
     void Cancel();                      // stops and deletes the pieces (no FetchDone)
     TBool Busy() const { return iState != EIdle; }
     const TDesC8& VideoId() const { return iVid; }
-    TInt Height() const { return iHeight; }        // of the stream being fetched (0 = not chosen yet)
+    TInt Height() const { return iHeight; }        // of the stream being fetched (0 = not chosen yet), or of the file on the card
     // heights the last /player answer offered (ascending), for the quality picker
     const RArray<TInt>& Qualities() const { return iQualities; }
     // the finished file of a video if it is on the card: a download at any height, else a
     // watched copy in the cache at <= aMaxHeight (highest first)
-    TBool FindLocal(const TDesC8& aVideoId, TInt aMaxHeight, TDes& aPath);
+    TBool FindLocal(const TDesC8& aVideoId, TInt aMaxHeight, TDes& aPath, TInt& aHeight);
+    // the best height up to aMaxHeight this video has as a finished file in aDir, 0: none
+    static TInt SavedHeight(RFs& aFs, const TDesC& aDir, const TDesC8& aVideoId, TInt aMaxHeight);
+    // a download that is still on the card, by the index
+    static TBool Saved(RFs& aFs, const TDesC8& aVideoId, TDes& aPath, TInt& aHeight);
+    static void ReadIndex(RFs& aFs, yt::Str& aOut);
+    static yt::Str LineBefore(const yt::Str& aAll, size_t& aEnd);
+    static TBool LineFile(RFs& aFs, const yt::Str& aLine, TDes& aPath, TInt& aHeight);
     static void YtDir(RFs& aFs, TDes& aDir);       // "F:\YT\" or "E:\YT\"
     enum { KCacheKeep = 6, KChunk = 0x100000, KMuxStep = 0x40000, KFirstChunk = 0x40000,
            KFirstWindowMs = 6000, KWindowMs = 5000, KAheadMs = 300000 };

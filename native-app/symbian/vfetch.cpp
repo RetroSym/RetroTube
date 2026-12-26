@@ -1,11 +1,14 @@
 // vfetch: see vfetch.h
 #include "vfetch.h"
+#include "vconv.h"
+#include <stdlib.h>
 #include "textconv.h"
 #include "log.h"
 
 _LIT(KYtDirF, "F:\\YT\\");
 _LIT(KYtDirE, "E:\\YT\\");
 _LIT(KCacheSub, "cache\\");
+_LIT(KVideoIndex, "videos.txt");
 _LIT(KTmpSub, "tmp\\");
 
 // ------------------------------------------------------------------ file glue for core/mp4
@@ -151,6 +154,8 @@ void CVideoFetch::PiecePath(TBool aVideo, TDes& aPath)
     TBuf<16> id;
     id.Copy(iVid);
     aPath.Append(id);
+    // a watch of the same video has its own names: when it ends it deletes its files
+    if (!iKeep) aPath.Append('w');
     aPath.Append(aVideo ? _L(".v") : _L(".a"));
 }
 
@@ -160,7 +165,9 @@ void CVideoFetch::FinalPath(TInt aHeight, TDes& aPath)
     TBuf<16> id;
     id.Copy(iVid);
     aPath.Append(id);
-    aPath.AppendFormat(_L("_%dp.mp4"), aHeight);
+    // not .mp4 yet: the phone's media scanner opens a new .mp4 at once, and then it cannot be renamed
+    if (iKeep) aPath.AppendFormat(_L("_%dp.part"), aHeight);
+    else aPath.AppendFormat(_L("_%dp.mp4"), aHeight);
 }
 
 TInt CVideoFetch::FileSize(const TDesC& aPath)
@@ -169,25 +176,112 @@ TInt CVideoFetch::FileSize(const TDesC& aPath)
     return iFs.Entry(aPath, e) == KErrNone ? e.iSize : -1;
 }
 
-TBool CVideoFetch::FindLocal(const TDesC8& aVideoId, TInt aMaxHeight, TDes& aPath)
+// The names carry the stream's real height, and that can be any number: a widescreen "720p" is 676.
+TInt CVideoFetch::SavedHeight(RFs& aFs, const TDesC& aDir, const TDesC8& aVideoId, TInt aMaxHeight)
 {
-    static const TInt KH[] = { 1080, 720, 480, 360, 240, 144 };
-    TFileName base;
-    YtDir(iFs, base);
     TBuf<16> id;
     id.Copy(aVideoId.Left(16));
-    for (TInt pass = 0; pass < 2; pass++) {
-        for (TUint i = 0; i < sizeof(KH) / sizeof(KH[0]); i++) {
-            if (pass == 1 && KH[i] > aMaxHeight) continue;     // a download is used at any height
-            aPath = base;
-            if (pass == 1) aPath.Append(KCacheSub);
-            aPath.Append(id);
-            aPath.AppendFormat(_L("_%dp.mp4"), KH[i]);
-            if (FileSize(aPath) > 0) return ETrue;
-        }
+    if (!id.Length()) return 0;
+    TFileName p(aDir);
+    p.Append(id);
+    p.Append(_L("_*p.mp4"));
+    CDir* d = NULL;
+    if (aFs.GetDir(p, KEntryAttNormal, ESortNone, d) != KErrNone || !d) return 0;
+    TInt best = 0;
+    for (TInt i = 0; i < d->Count(); i++) {
+        const TEntry& e = (*d)[i];
+        TLex lex(e.iName.Mid(id.Length() + 1));
+        TInt h = 0;
+        if (e.iSize > 0 && lex.Val(h) == KErrNone && h > best && h <= aMaxHeight) best = h;
     }
-    aPath.Zero();
+    delete d;
+    return best;
+}
+
+// <YT folder>videos.txt, one line per download (UTF-8): id, title, channel line, file name, height,
+// with tabs between. Lines from before 0.5.4 end after the channel line; their file is <id>_<height>p.mp4.
+void CVideoFetch::ReadIndex(RFs& aFs, yt::Str& aOut)
+{
+    TFileName p;
+    YtDir(aFs, p);
+    p.Append(KVideoIndex);
+    RFile f;
+    if (f.Open(aFs, p, EFileRead | EFileShareAny) != KErrNone) return;
+    TInt size = 0;
+    f.Size(size);
+    HBufC8* buf = HBufC8::New(Min(size, 0x80000));
+    if (buf) {
+        TPtr8 b = buf->Des();
+        TInt pos = Max(0, size - b.MaxLength());         // the newest ones
+        if (f.Read(pos, b) == KErrNone) aOut = tc::Str8(b);
+        delete buf;
+    }
+    f.Close();
+}
+
+// the line that ends at aEnd; aEnd moves to the end of the one before it
+yt::Str CVideoFetch::LineBefore(const yt::Str& aAll, size_t& aEnd)
+{
+    size_t start = aEnd;
+    while (start > 0 && aAll[start - 1] != '\n') start--;
+    yt::Str ln = aAll.substr(start, aEnd - start);
+    aEnd = start > 0 ? start - 1 : 0;
+    while (!ln.empty() && ln[ln.size() - 1] == '\r') ln = ln.substr(0, ln.size() - 1);
+    return ln;
+}
+
+TBool CVideoFetch::LineFile(RFs& aFs, const yt::Str& aLine, TDes& aPath, TInt& aHeight)
+{
+    YtDir(aFs, aPath);
+    yt::Str name = yt::TabField(aLine, 3), id = yt::TabField(aLine, 0);
+    if (!name.empty()) {
+        TFileName n;
+        tc::ToUtf16(name, n);
+        if (n.LocateF('\\') >= 0 || aPath.Length() + n.Length() > aPath.MaxLength()) return EFalse;
+        aPath.Append(n);
+        TEntry e;
+        if (aFs.Entry(aPath, e) != KErrNone || e.iSize <= 0) return EFalse;
+        aHeight = atoi(yt::TabField(aLine, 4).c_str());
+        return ETrue;
+    }
+    TInt h = SavedHeight(aFs, aPath, tc::Ptr8(id), KMaxTInt);
+    if (!h) return EFalse;
+    TBuf<16> i16;
+    i16.Copy(tc::Ptr8(id).Left(16));
+    aPath.Append(i16);
+    aPath.AppendFormat(_L("_%dp.mp4"), h);
+    aHeight = h;
+    return ETrue;
+}
+
+TBool CVideoFetch::Saved(RFs& aFs, const TDesC8& aVideoId, TDes& aPath, TInt& aHeight)
+{
+    yt::Str all;
+    ReadIndex(aFs, all);
+    size_t end = all.size();
+    while (end > 0) {
+        yt::Str ln = LineBefore(all, end);
+        if (tc::Ptr8(yt::TabField(ln, 0)) == aVideoId && LineFile(aFs, ln, aPath, aHeight)) return ETrue;
+    }
     return EFalse;
+}
+
+TBool CVideoFetch::FindLocal(const TDesC8& aVideoId, TInt aMaxHeight, TDes& aPath, TInt& aHeight)
+{
+    TBuf<16> id;
+    id.Copy(aVideoId.Left(16));
+    if (Saved(iFs, aVideoId, aPath, aHeight)) return ETrue;     // a download is used at any height
+    YtDir(iFs, aPath);
+    TInt h = SavedHeight(iFs, aPath, aVideoId, KMaxTInt);
+    if (!h) {
+        aPath.Append(KCacheSub);
+        h = SavedHeight(iFs, aPath, aVideoId, aMaxHeight);
+    }
+    if (!h) { aPath.Zero(); return EFalse; }
+    aPath.Append(id);
+    aPath.AppendFormat(_L("_%dp.mp4"), h);
+    aHeight = h;
+    return ETrue;
 }
 
 // ------------------------------------------------------------------ start / cancel
@@ -207,7 +301,7 @@ TInt CVideoFetch::Start(const TDesC8& aVideoId, TInt aMaxHeight, TBool aKeep, TI
     iOut.Zero();
     iQualities.Reset();
     YtDir(iFs, iDir);
-    if (!iKeep) iDir.Append(KCacheSub);
+    iDir.Append(iKeep ? KTmpSub() : KCacheSub());      // a finished download is given its name by the model
     TInt e = iFs.MkDirAll(iDir);
     if (e != KErrNone && e != KErrAlreadyExists) { LogF("vfetch: mkdir %d", e); return e; }
     TFileName tmp;
@@ -223,7 +317,7 @@ TInt CVideoFetch::Start(const TDesC8& aVideoId, TInt aMaxHeight, TBool aKeep, TI
     if (!iKeep) TrimCache();
     // already on the card: done at once (asynchronously)
     TFileName have;
-    if (FindLocal(iVid, iMaxHeight, have)) {
+    if (!iKeep && FindLocal(iVid, iMaxHeight, have, iHeight)) {
         iState = EJoin;                 // busy until the callback
         iOut = have;
         LogLine("vfetch: on the card already");
@@ -548,7 +642,7 @@ void CVideoFetch::DeleteStreamFiles()
         delete iTr[k]; iTr[k] = NULL;
         delete iIx[k]; iIx[k] = NULL;
     }
-    if (iVid.Length() == 0) return;
+    if (iKeep || iVid.Length() == 0) return;     // a download has none: they are those of a watch of the same video
     TFileName p;
     YtDir(iFs, p);
     p.Append(KTmpSub);

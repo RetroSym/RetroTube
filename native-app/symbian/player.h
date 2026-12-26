@@ -112,6 +112,7 @@ public:
     TInt ExportSaved();                                   // move saved songs to the export dir
     const RQItemArray& Downloads() const { return iDownloads; }
     TInt ClearCache();
+    void Forget();                  // stop, and nothing is queued any more
 
 private:
     CPlayer(MPlayerObserver& aObs, RFs& aFs, IStreamSource* aSrc, ISegmentFetcher* aFetch);

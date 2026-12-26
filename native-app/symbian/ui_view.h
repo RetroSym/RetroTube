@@ -14,6 +14,8 @@ class CUiPage;
 class CUiPlayer;
 class CUiWatch;
 class CIdle;
+class CGpuHost;
+class MGpuPage;
 
 enum TUiTab { ETabHome = 0, ETabExplore, ETabLibrary, ETabCount };
 
@@ -70,6 +72,25 @@ public:
     MVideoPanel* HostVideoPanel();
     TInt HostPageType();
     TInt HostPageKey();
+    TBool HostGpu() { return GpuOn(); }
+    TInt HostChoose(const TDesC& aTitle, const MDesCArray& aRows);
+    TInt HostText(const TDesC& aPrompt, TDes& aText);
+    void HostCoverReady(const TDesC8& aUrl, TBool aGone = EFalse);
+    void HostPointer(const TPointerEvent& aEvent);
+    void HostShowWatch();
+    void HostVolume();
+    // ---- the screens drawn by the graphics chip (gpu_host)
+    void StartGpu();
+    TBool GpuOn() const;
+    void GpuRefresh();
+    void GpuRestart(TBool aAgain);   // the chip was taken away; EFalse: go on without it
+    void SetForeground(TBool aOn);
+    CUiPage* PivotPage(TInt aI) { return iRoots[aI]; }
+    void PivotOn(TInt aI);
+    void GpuGone(MGpuPage* aPage);
+    void GpuDo(TInt aWhat, TInt aArg);
+    void GpuTextDone(TBool aOk, const TDesC& aText);
+    void SheetClose(TInt aRow);
     void PushL(CUiPage* aPage);      // takes ownership
     void Back();
     void Exit();
@@ -157,5 +178,15 @@ private:
     TInt64 iStatGapSum;
     TInt iStatGaps;
     TBool iAnimating;
+
+    // the graphics chip's screens
+    void ShowGpu();
+    void NoGpu();
+    CGpuHost* iGpu;
+    RPointerArray<CUiPage> iLeaving;         // closed, still sliding away
+    CActiveSchedulerWait iSheetWait, iTextWait;
+    TInt iSheetRow;
+    TDes* iTextTo;
+    TBool iTextOk;
     };
 #endif

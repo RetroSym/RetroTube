@@ -84,7 +84,8 @@ enum TUiRepeat { EUiRepeatOff = 0, EUiRepeatAll, EUiRepeatOne };
 enum TUiCommand
     {
     ECmdToggle = 1, ECmdNext, ECmdPrev, ECmdSeekMs, ECmdJump, ECmdLike, ECmdDislike,
-    ECmdShuffle, ECmdRepeat, ECmdVolume, ECmdItemMenu, ECmdQueueMenu, ECmdPlayerMenu
+    ECmdShuffle, ECmdRepeat, ECmdVolume, ECmdItemMenu, ECmdQueueMenu, ECmdPlayerMenu,
+    ECmdVolumeTo          // arg: the step, 0..10
     };
 
 enum TUiSetting { ESetRomanize = 0, ESetAutoplay, ESetHighQuality, ESetSortLiked, ESetSortOther, ESetCount };
@@ -100,11 +101,16 @@ enum TUiChange
     EChgPosition = 4,     // position only (1 s ticks)
     EChgQueue = 8,
     EChgLyrics = 16,
-    EChgLibrary = 32
+    EChgLibrary = 32,
+    EChgWatch = 64        // the watch screen's texts and lists
     };
 
 class MUiHost;
 class MVideoPanel;
+class TGpuWatch;
+class MDesCArray;
+class TRect;
+struct TPointerEvent;
 
 class MUiModelObserver
     {
@@ -156,8 +162,17 @@ public:
     virtual TBool MoreBusy(TInt /*aFeed*/) { return EFalse; }
     // 0 = not a download, 1 = download queued / loading, 2 = saved on the phone
     virtual TInt DownloadMark(const CUiItem& /*aItem*/) { return 0; }
+    // a video being downloaded or waiting for it: 0..1000 and its words ("720p, 42%"), else -1
+    virtual TInt DownloadProgress(const CUiItem& /*aItem*/, TDes& /*aText*/) { return -1; }
+    virtual void CancelDownload(const CUiItem& /*aItem*/) {}
     // an operation on many songs (TUiBulk); the model toasts the outcome
     virtual void Bulk(TInt /*aOp*/, const RPointerArray<CUiItem>& /*aItems*/) {}
+    // ---- for the screens drawn by the graphics chip
+    // a picture's file: KErrNone, KErrNotReady (being fetched, HostCoverReady follows) or none
+    virtual TInt CoverSrc(const TDesC8& /*aUrl*/, TDes& /*aFile*/) { return KErrNotSupported; }
+    virtual void Watching(TGpuWatch& /*aOut*/) {}
+    virtual void PlaceVideo(const TRect& /*aRect*/, TInt /*aTurn*/) {}
+    virtual void CloseWatch() {}
     };
 
 enum TUiStrings { EStrRecent = 0, EStrSuggest, EStrChips };
@@ -221,6 +236,15 @@ public:
     // the info stays the model's and lives until the next call
     virtual void HostWatch(const CUiWatchInfo* /*aInfo*/) {}
     virtual MVideoPanel* HostVideoPanel() { return NULL; }
+    // ---- the screens drawn by the graphics chip; the defaults are the processor's screens
+    virtual TBool HostGpu() { return EFalse; }
+    // a menu / a line of text, waits for the answer: the row, -1 none; KErrNotSupported: use a dialog
+    virtual TInt HostChoose(const TDesC& /*aTitle*/, const MDesCArray& /*aRows*/) { return KErrNotSupported; }
+    virtual TInt HostText(const TDesC& /*aPrompt*/, TDes& /*aText*/) { return KErrNotSupported; }
+    virtual void HostCoverReady(const TDesC8& /*aUrl*/, TBool /*aGone: there is none*/ = EFalse) {}
+    virtual void HostPointer(const TPointerEvent& /*aEvent*/) {}
+    virtual void HostShowWatch() {}
+    virtual void HostVolume() {}             // changed by the keys
     };
 
 // Where thumbnails come from: the UI asks for a URL, the source later calls

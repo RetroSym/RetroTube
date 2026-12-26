@@ -6,6 +6,7 @@
 #ifndef UI_PAGE_H
 #define UI_PAGE_H
 #include "ui_engine.h"
+#include "gpu_if.h"
 
 class CUiView;
 
@@ -18,7 +19,8 @@ enum TUiPageType
 enum TUiLibKey
     {
     ELibLiked = 1, ELibHistory, ELibLocal, ELibDownloads, ELibCached, ELibMyPlaylists, ELibNewPlaylist,
-    ELibSettings, ELibBench
+    ELibSettings, ELibBench,
+    ELibYtLiked = 20, ELibYtAlbums, ELibYtArtists, ELibYtSongs, ELibSignIn, ELibYtHistory, ELibVideos, ELibGoOnline
     };
 const TInt KSetBench = 100;
 const TInt KSetExit = 101;
@@ -53,7 +55,7 @@ public:
     CUiStrip* iStrip;                       // rows, chips (owned by the page)
     };
 
-class CUiPage : public CUiScreen, public MUiContent, public MUiStripContent
+class CUiPage : public CUiScreen, public MUiContent, public MUiStripContent, public MGpuPage
     {
 public:
     static CUiPage* NewL(CUiView& aView, TInt aType, const CUiItem* aItem = NULL, const TDesC* aTitle = NULL);
@@ -99,10 +101,22 @@ public:
     TBool TileEnd();
     // MUiStripContent
     void PaintStrip(TUiPainter& aP, TInt aId, TInt aW, TInt aH);
+    // MGpuPage (ui_page_gpu.cpp)
+    TInt GpuGen() { return iGpuGen; }
+    TInt GpuRows();
+    void GpuRow(TInt aRow, TGpuRow& aOut);
+    void GpuHead(TGpuHead& aOut);
+    TInt GpuChips(TInt& aOn);
+    const TDesC& GpuChip(TInt aI);
+    void GpuAct(TInt aAct, TInt aRow, TInt aSub);
 private:
     CUiPage(CUiView& aView, TInt aType);
     void ConstructL(const CUiItem* aItem, const TDesC* aTitle);
     void ClearBlocks();
+    void GpuBuilt();
+    void GpuLine();
+    void GpuSortL();
+    void GpuChannelL(const CUiItem& aItem);
     void DoRebuild();
     void BuildL();
     TUiBlock& AddL(TInt aKind, TInt aH);
@@ -207,5 +221,13 @@ private:
     TBool BarHit(const TPoint& aPt) const;
     void BarTo(TInt aY);
     TUiAction iPress;
+
+    // as rows for the graphics chip's screens
+    TInt iGpuGen;
+    TInt iGpuFlags;                 // TGpuPageFlags
+    RArray<TInt> iGpuMap;           // row: its block
+    TPtrC iGpuArtist;
+    TBuf<100> iGpuLine;
+    TBuf<24> iGpuSel;
     };
 #endif

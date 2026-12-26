@@ -565,6 +565,27 @@ void TUiPainter::IconRaw(TInt aIcon, TInt cx, TInt cy, TInt s, TUint32 aCol)
         IconLines(c, 2, cx, cy, h, aCol, Max(1, s / 9), 1);
         break;
         }
+    case EIcFf:
+    case EIcRew:
+        {
+        // two triangles, one behind the other
+        static const TInt a[] = {-920, -620, 20, 0, -920, 620, 920, -620, -20, 0, 920, 620};
+        static const TInt b[] = {-20, -620, 920, 0, -20, 620, 20, -620, -920, 0, 20, 620};
+        TInt k = aIcon == EIcFf ? 0 : 6;
+        IconPoly(a + k, 3, cx, cy, h, aCol, 1);
+        IconPoly(b + k, 3, cx, cy, h, aCol, 1);
+        break;
+        }
+    case EIcVolLo:
+    case EIcVolHi:
+        {
+        static const TInt a[] = {-850, -280, -480, -280, -60, -680, -60, 680, -480, 280, -850, 280};
+        IconPoly(a, 6, cx, cy, h, aCol, 1);
+        static const TInt w1[] = {180, -300, 300, -160, 340, 0, 300, 160, 180, 300};
+        static const TInt w2[] = {420, -560, 620, -300, 690, 0, 620, 300, 420, 560};
+        if (aIcon == EIcVolHi) { IconLines(w1, 5, cx, cy, h, aCol, w11, 1); IconLines(w2, 5, cx, cy, h, aCol, w11, 1); }
+        break;
+        }
     case EIcRewind:
         {
         // two triangles pointing left
@@ -821,7 +842,8 @@ HBufC* UiFromUtf8L(const TDesC8& aUtf8)
     for (TInt i = 0; i < p.Length(); i++)
         {
         TUint c = p[i];
-        if (c < 32 || (c >= 0xD800 && c <= 0xDFFF)) continue;
+        if (c >= 0xD800 && c <= 0xDFFF) continue;
+        if (c < 32) c = 32;                          // a line break keeps the words apart
         p[j++] = (TUint16)c;
         }
     p.SetLength(j);

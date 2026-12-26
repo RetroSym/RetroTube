@@ -21,6 +21,12 @@ SOURCE          ui_thumbs.cpp ui_model.cpp ui_text.cpp ui_fakemodel.cpp ui_log.c
 SOURCE          service.cpp adapters.cpp settings.cpp localscan.cpp scrobble.cpp thumbs.cpp auth.cpp
 SOURCE          net.cpp player.cpp queue.cpp cache.cpp volkeys.cpp storage.cpp
 
+SOURCE          gpu_host.cpp ui_page_gpu.cpp
+
+// the screens drawn by the graphics chip (OpenGL ES 2.0)
+SOURCEPATH      ..\gpu
+SOURCE          gl2d.cpp gpu_res.cpp gpu_ui.cpp gpu_pages.cpp gpu_keys.cpp gpu_watch.cpp
+
 SOURCEPATH      ..\core
 SOURCE          json.cpp ytm.cpp hls.cpp id3.cpp translit.cpp ytv.cpp vconv.cpp mp4.cpp drivepick.cpp lsearch.cpp
 
@@ -33,7 +39,8 @@ START RESOURCE  retrotube_reg.rss
 TARGETPATH      \private\10003a3f\import\apps
 END
 
-USERINCLUDE     ..\symbian ..\core
+USERINCLUDE     ..\symbian ..\core ..\gpu
+SYSTEMINCLUDE   ..\gl
 SYSTEMINCLUDE   \epoc32\include
 SYSTEMINCLUDE   \epoc32\include\stdapis
 
@@ -44,3 +51,4 @@ LIBRARY         imageconversion.lib charconv.lib hal.lib
 LIBRARY         esock.lib insock.lib commdb.lib random.lib
 LIBRARY         mediaclientaudio.lib mediaclientvideo.lib estlib.lib libc.lib libm.lib
 LIBRARY         remconcoreapi.lib remconinterfacebase.lib
+LIBRARY         libegl.lib libglesv2.lib sensrvclient.lib sensrvutil.lib

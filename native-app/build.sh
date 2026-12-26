@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds RetroTube (retrotube.exe, S60 3.2 SDK, gcce urel) and packs
-# dist/RetroTube-Native-<version>.sis (self-signed, ensymble simplesis, like RetroYTM native).
+# dist/RetroTube-<version>.sis (self-signed, ensymble simplesis, like RetroYTM native).
 # Layout: this repo sits next to RetroYTM, retrotls, symbian-sdk and retrosend/tools in one folder
 # (NOKIA below); override SDK / TOOLS / PY / ENS / RTLS in the environment otherwise.
 # Every bldmake/abld run holds /tmp/symbian-build.lock (one toolchain, 7.5 GB RAM).
@@ -16,11 +16,21 @@ echo "RetroTube $VERSION"
 
 B=build/fp2
 rm -rf "$B"; mkdir -p "$B"
-cp -r group symbian core data "$B/"
+cp -r group symbian core data gpu "$B/"
+# OpenGL ES 2.0 and the sensor server come from the Belle SDK; their import libraries go into the 3.2 SDK once
+BELLE=${BELLE:-$NOKIA/symbian-s60v3-toolchain/belle_sdk/epoc32}
+mkdir -p "$B/gl"
+cp -r "$BELLE/include/egl" "$B/gl/EGL"; cp -r "$BELLE/include/gles2" "$B/gl/GLES2"
+if [ -d "$BELLE/include/khr" ]; then cp -r "$BELLE/include/khr" "$B/gl/KHR"; fi
+cp "$BELLE"/include/khronos_types.h "$BELLE"/include/sensrv*.h "$B/gl/"
+for l in libegl:libegl libGLESv2:libglesv2 sensrvclient:sensrvclient sensrvutil:sensrvutil; do for v in "" "{000a0000}"; do
+  d="$SDK/s60_32/epoc32/release/armv5/lib/${l#*:}$v.dso"; [ -f "$d" ] || cp "$BELLE/release/armv5/lib/${l%:*}$v.dso" "$d"
+done; done
 rm -rf "$B/symbian/service_test"
 RTLS=${RTLS:-$NOKIA/retrotls}
 cp "$RTLS/core/rtls.h" "$B/symbian/"
 EPOCROOT=$SDK/s60_32/
+rm -f "${EPOCROOT}epoc32/release/gcce/urel/retrotube.exe"      # no old one after a failed build
 (
   export EPOCROOT
   export PATH=$SDK/gnupoc-bin:$SDK/csl-gcc/bin:$PATH
@@ -28,7 +38,7 @@ EPOCROOT=$SDK/s60_32/
   flock /tmp/symbian-build.lock sh -c 'bldmake bldfiles && abld build -k gcce urel' >../build.log 2>&1
 ) || true
 rel="${EPOCROOT}epoc32/release/gcce/urel"; z="${EPOCROOT}epoc32/data/z"
-if grep -qE "\*\*\*|error:|Error:|undefined reference" "$B/build.log" || [ ! -f "$rel/retrotube.exe" ]; then
+if grep -v "Unhandled parameter ignorenoncallable" "$B/build.log" | grep -qE "\*\*\*|error:|Error:|undefined reference" || [ ! -f "$rel/retrotube.exe" ]; then
   echo "build failed:"; grep -E "\*\*\*|error|Error|undefined" "$B/build.log" | head -60; exit 1
 fi
 mkdir -p "$B/out"

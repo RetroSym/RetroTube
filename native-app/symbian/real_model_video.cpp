@@ -2,11 +2,13 @@
 // comments, like / dislike, sleep timer). See real_model.h, vfetch.h, ui_video.h.
 #include <badesca.h>
 #include "real_model.h"
+#include "vconv.h"
 #include "ui_page.h"
 #include "textconv.h"
 #include "log.h"
 #include "id3.h"
 #include "ui_engine.h"
+#include "gpu_if.h"
 
 static const TInt KQualityCap = 720;
 static const TInt EKeyVideosList = KKeyVideosList;  // list key of the downloaded videos page (real_model.h)        // the quality picker offers up to this
@@ -42,6 +44,7 @@ void CRealModel::PlayVideoL(const RPointerArray<CUiItem>& aItems, TInt aIndex)
     next.Reset();
     CleanupStack::PopAndDestroy();
     WatchL(*aItems[aIndex], 0);
+    if (iHost) iHost->HostShowWatch();
 }
 
 // from the background player: watch this one video (up next from its related videos);
@@ -53,6 +56,7 @@ void CRealModel::WatchOneL(const CUiItem& aItem, TInt aStartMs)
     iVideoNextList = EFalse;
     WatchL(aItem, aStartMs);
     iVideoWasPlayingAudio = EFalse;
+    if (iHost) iHost->HostShowWatch();
 }
 
 void CRealModel::WatchL(const CUiItem& aItem, TInt aStartMs)
@@ -73,7 +77,8 @@ void CRealModel::WatchL(const CUiItem& aItem, TInt aStartMs)
     iPlayer->SetKeyTarget(iVideo);
     iVideo->SetVolumeStep(iSvc->Settings().iVolumeStep);
     iVideo->CloseVideo();
-    iVideo->ShowL(*it->iTitle, it->iSub->Length() ? *it->iSub : *it->iArtist);
+    if (iHost && iHost->HostGpu()) iVideo->ShowBareL();
+    else iVideo->ShowL(*it->iTitle, it->iSub->Length() ? *it->iSub : *it->iArtist);
     TBuf<16> q;
     q.Format(_L("%dp"), iSvc->Settings().iVideoHeight);
     iVideo->SetQualityLabel(q);
@@ -265,7 +270,7 @@ void CRealModel::VideoVolume(TInt aStep)
 {
     CSettings& st = iSvc->Settings();
     if (st.iVolumeStep != aStep) { st.iVolumeStep = aStep; st.Save(); }
-    iPlayer->SetVolume(aStep);
+    iPlayer->SetVolume(aStep);              // tells the screens too
 }
 
 void CRealModel::VideoError(TInt aErr) { LogF("video: error %d", aErr); }
@@ -275,7 +280,7 @@ void CRealModel::VideoEnded()
     if (iSleepAtEnd) {
         iSleepAtEnd = EFalse;
         iPlayer->SetSleepAtEnd(EFalse);
-        if (iVideo) iVideo->SetMessage(_L("Sleep timer: stopped"));
+        VideoSay(_L("Sleep timer: stopped"));
         return;
     }
     if (iSvc->Settings().iAutoplay && iVideoNext.Count()) VideoNext();
@@ -284,7 +289,7 @@ void CRealModel::VideoEnded()
 void CRealModel::VideoNext()
 {
     if (!iVideoNext.Count()) {
-        if (iVideo) iVideo->SetMessage(_L("Nothing up next yet"));
+        VideoSay(_L("Nothing up next yet"));
         return;
     }
     CUiItem* n = iVideoNext[0];
@@ -313,7 +318,8 @@ void CRealModel::VideoMenuL()
     q.Format(_L("Quality (%dp)"), iWatch->Height() ? iWatch->Height() : iSvc->Settings().iVideoHeight);
     o->AppendL(q); map[n++] = EQ;
     o->AppendL(_L("Play in the background (sound only)")); map[n++] = EListen;
-    o->AppendL(VideoSaved(*it) ? _L("Downloaded") : _L("Download video")); map[n++] = EDl;
+    TBool stop = Downloading(*it);
+    o->AppendL(stop ? _L("Cancel download") : VideoSaved(*it) ? _L("Downloaded") : _L("Download video")); map[n++] = EDl;
     if (iSvc->SignedIn()) {
         TBool same = tc::Ptr8(iSvc->iLastWatch) == *it->iId;
         TInt st = same ? iSvc->iLastLikeStatus : 0;
@@ -328,7 +334,7 @@ void CRealModel::VideoMenuL()
         switch (map[k]) {
         case EQ: QualityMenuL(); break;
         case EListen: ListenL(*it); break;
-        case EDl: if (!VideoSaved(*it)) DownloadVideo(*it); break;
+        case EDl: if (stop) CancelDownload(*it); else if (!VideoSaved(*it)) DownloadVideo(*it); break;
         case ELike: {
             TBool same = tc::Ptr8(iSvc->iLastWatch) == *it->iId;
             RateVideo(*it, same && iSvc->iLastLikeStatus == 1 ? 0 : 1);
@@ -345,28 +351,38 @@ void CRealModel::VideoMenuL()
     CleanupStack::PopAndDestroy(it);
 }
 
-void CRealModel::QualityMenuL()
+// asks for a resolution. aKnown: the watched video's own ones, else the usual ones (the
+// fetch then takes the best the video has up to that)
+TInt CRealModel::PickHeightL(const TDesC& aTitle, TBool aKnown, TBool aMark)
 {
     const RArray<TInt>& qs = iWatch->Qualities();
     RArray<TInt> hs;
     CleanupClosePushL(hs);
-    for (TInt i = 0; i < qs.Count(); i++) if (qs[i] <= KQualityCap) hs.AppendL(qs[i]);
+    for (TInt i = 0; aKnown && i < qs.Count(); i++) if (qs[i] <= KQualityCap) hs.AppendL(qs[i]);
     if (!hs.Count()) { static const TInt KDef[] = { 144, 240, 360, 480, 720 }; for (TInt i = 0; i < 5; i++) hs.AppendL(KDef[i]); }
     CDesCArrayFlat* o = new (ELeave) CDesCArrayFlat(6);
     CleanupStack::PushL(o);
     for (TInt i = 0; i < hs.Count(); i++) {
         TBuf<24> t;
         t.Format(_L("%dp"), hs[i]);
-        if (hs[i] == 360) t.Append(_L(" (default)"));
+        if (aMark && hs[i] == 360) t.Append(_L(" (default)"));
         o->AppendL(t);
     }
-    TInt k = Choose(_L("Video quality"), *o);
+    TInt k = Choose(aTitle, *o);
     CleanupStack::PopAndDestroy(o);
-    if (k >= 0 && k < hs.Count()) {
+    TInt h = k >= 0 && k < hs.Count() ? hs[k] : -1;
+    CleanupStack::PopAndDestroy(&hs);
+    return h;
+}
+
+void CRealModel::QualityMenuL()
+{
+    TInt h = PickHeightL(_L("Video quality"), ETrue, ETrue);
+    if (h > 0) {
         CSettings& st = iSvc->Settings();
-        st.iVideoHeight = hs[k];
+        st.iVideoHeight = h;
         st.Save();
-        LogF("quality: %dp", hs[k]);
+        LogF("quality: %dp", h);
         if (iVideoItem && iVideo && iVideo->Shown()) {
             TInt pos = iVideo->HasVideo() ? iVideo->PositionMs() : 0;
             CUiItem* it = iVideoItem->CloneL();
@@ -375,7 +391,6 @@ void CRealModel::QualityMenuL()
             CleanupStack::PopAndDestroy(it);
         }
     }
-    CleanupStack::PopAndDestroy(&hs);
 }
 
 // the video as sound only through the audio player (HLS, keeps playing in the background)
@@ -395,7 +410,7 @@ void CRealModel::RateVideo(const CUiItem& aItem, TInt aRating)
     iSvc->Rate(*aItem.iId, aRating > 0 ? ERateLike : aRating < 0 ? ERateDislike : ERateNone);
     if (tc::Ptr8(iSvc->iLastWatch) == *aItem.iId) iSvc->iLastLikeStatus = aRating;
     const TDesC& t = aRating > 0 ? _L("Liked") : aRating < 0 ? _L("Disliked") : _L("Rating removed");
-    if (iVideo && iVideo->Shown()) { iVideo->SetMessage(t); WatchInfo(); }
+    if (iVideo && iVideo->Shown()) { VideoSay(t); WatchInfo(); }
     else Toast(t);
 }
 
@@ -419,6 +434,68 @@ void CRealModel::OpenCommentsL(const CUiItem& aItem)
     CleanupStack::PopAndDestroy(c);
 }
 
+// ------------------------------------------------------------------ the screens drawn by the graphics chip
+void CRealModel::VideoSay(const TDesC& aText)
+{
+    if (Bare()) Toast(aText);
+    else if (iVideo) iVideo->SetMessage(aText);
+}
+
+void CRealModel::VideoChanged() { Notify(EChgPosition); }
+void CRealModel::VideoPointer(const TPointerEvent& aEvent) { if (iHost) iHost->HostPointer(aEvent); }
+
+void CRealModel::Watching(TGpuWatch& o)
+{
+    o.iVideo = Bare() && iVideoItem;
+    o.iInfo = NULL;
+    o.iQuality = 0;
+    o.iMsg.Set(KNullDesC);
+    if (!o.iVideo) {
+        o.iItem = iCurrent;
+        o.iState = PlayState();
+        o.iPosMs = PositionMs();
+        o.iLenMs = DurationMs();
+        o.iAvailMs = AvailableMs();
+        return;
+    }
+    o.iItem = iVideoItem;
+    if (iWatchInfo && iWatchInfo->iItem && *iWatchInfo->iItem->iId == *iVideoItem->iId) o.iInfo = iWatchInfo;
+    o.iState = iVideo->Failed() ? EUiError : iVideo->Playing() ? EUiPlaying : iVideo->Loading() ? EUiLoading : EUiPaused;
+    o.iPosMs = iVideo->PositionMs();
+    o.iLenMs = iVideo->LengthMs();
+    if (o.iLenMs <= 0) o.iLenMs = iVideoItem->iDurSecs * 1000;
+    o.iAvailMs = 0;
+    o.iQuality = iWatch->Height() ? iWatch->Height() : iSvc->Settings().iVideoHeight;
+    o.iMsg.Set(iVideo->Message());
+}
+
+void CRealModel::PlaceVideo(const TRect& aRect, TInt aTurn) { if (Bare()) iVideo->PlaceBare(aRect, aTurn); }
+
+void CRealModel::CloseWatch()
+{
+    iVideoWasPlayingAudio = EFalse;
+    if (Bare()) LeaveVideo();
+    iPlayer->Forget();
+    SyncPlayer(EFalse);
+    Notify(EChgPlayer | EChgQueue);
+}
+
+void CRealModel::VideoCommandL(TInt aCmd, TInt aArg)
+{
+    switch (aCmd) {
+    case ECmdToggle:
+        if (iVideo->Failed()) WatchL(*iVideoItem, iVideo->PositionMs());     // try again
+        else iVideo->Toggle();
+        break;
+    case ECmdNext: VideoNext(); break;
+    case ECmdPrev: iVideo->Seek(0); break;
+    case ECmdSeekMs: iVideo->Seek(aArg); break;
+    case ECmdVolumeTo: iVideo->SetVolumeStep(aArg); VideoVolume(aArg); break;
+    case ECmdPlayerMenu: VideoMenuL(); break;
+    default: break;
+    }
+}
+
 // ------------------------------------------------------------------ item menu (lists)
 void CRealModel::VideoItemMenuL(const CUiItem& aIt)
 {
@@ -427,7 +504,8 @@ void CRealModel::VideoItemMenuL(const CUiItem& aIt)
     enum { EWatch = 0, EListen, EDl, EComments, EPlaylist };
     o->AppendL(_L("Watch"));
     o->AppendL(_L("Play in the background"));
-    o->AppendL(VideoSaved(aIt) ? _L("Downloaded") : _L("Download video"));
+    TBool stop = Downloading(aIt);
+    o->AppendL(stop ? _L("Cancel download") : VideoSaved(aIt) ? _L("Downloaded") : _L("Download video"));
     o->AppendL(_L("Comments"));
     o->AppendL(_L("Add to playlist..."));
     TInt i = Choose(*aIt.iTitle, *o);
@@ -441,7 +519,7 @@ void CRealModel::VideoItemMenuL(const CUiItem& aIt)
         CleanupStack::PopAndDestroy(&one);
         break; }
     case EListen: PlayRadioL(aIt); break;
-    case EDl: if (!VideoSaved(aIt)) DownloadVideo(aIt); break;
+    case EDl: if (stop) CancelDownload(aIt); else if (!VideoSaved(aIt)) DownloadVideo(aIt); break;
     case EComments: OpenCommentsL(aIt); break;
     case EPlaylist: AddToPlaylistL(aIt); break;
     default: break;
@@ -452,20 +530,30 @@ void CRealModel::VideoItemMenuL(const CUiItem& aIt)
 // ------------------------------------------------------------------ downloads (F:\YT\)
 TBool CRealModel::VideoSaved(const CUiItem& aItem)
 {
-    TFileName dir, p;
-    CVideoFetch::YtDir(iFs, dir);
-    TBuf<16> id;
-    id.Copy(aItem.iId->Left(16));
-    // any height in the YT folder itself (not the cache)
-    static const TInt KH[] = { 1080, 720, 480, 360, 240, 144 };
-    for (TUint i = 0; i < sizeof(KH) / sizeof(KH[0]); i++) {
-        p = dir;
-        p.Append(id);
-        p.AppendFormat(_L("_%dp.mp4"), KH[i]);
-        TEntry e;
-        if (iFs.Entry(p, e) == KErrNone && e.iSize > 0) return ETrue;
+    TFileName p;
+    TInt h = 0;
+    return CVideoFetch::Saved(iFs, *aItem.iId, p, h);
+}
+
+// moves a finished download from tmp to the YT folder: "<title>.mp4", with " (2)" when another file has that name
+TInt CRealModel::NameDownload(const CUiItem& aItem, TDes& aPath)
+{
+    yt::Str base = yt::SafeFileName(tc::ToUtf8(*aItem.iTitle));
+    if (base.empty()) base = tc::Str8(*aItem.iId);
+    TFileName title, to;
+    tc::ToUtf16(base, title);
+    TInt err = KErrAlreadyExists;
+    for (TInt n = 1; n < 100 && err == KErrAlreadyExists; n++) {
+        CVideoFetch::YtDir(iFs, to);
+        to.Append(title);
+        if (n > 1) to.AppendFormat(_L(" (%d)"), n);
+        to.Append(_L(".mp4"));
+        err = iFs.Rename(aPath, to);
+        for (TInt k = 0; k < 5 && err == KErrInUse; k++) { User::After(100000); err = iFs.Rename(aPath, to); }
     }
-    return EFalse;
+    LogF("download: named %d", err);
+    if (err == KErrNone) aPath.Copy(to);
+    return err;
 }
 
 void CRealModel::DownloadVideo(const CUiItem& aItem)
@@ -475,48 +563,104 @@ void CRealModel::DownloadVideo(const CUiItem& aItem)
     if (iDl->Busy() && iDl->VideoId() == *aItem.iId) { Toast(_L("Already downloading")); return; }
     CUiItem* c = NULL;
     TRAPD(err, c = aItem.CloneL());
-    if (err != KErrNone || iDlQueue.Append(c) != KErrNone) { delete c; return; }
+    if (err != KErrNone) return;
+    TInt h = -1;                                 // from here on c, not aItem: the page can change behind the sheet
+    TRAP(err, h = PickHeightL(_L("Download in"), iWatch->VideoId() == *c->iId, EFalse));
+    if (err != KErrNone || h < 0) { delete c; return; }
+    if (iDlHeights.Append(h) != KErrNone) { delete c; return; }
+    if (iDlQueue.Append(c) != KErrNone) { iDlHeights.Remove(iDlHeights.Count() - 1); delete c; return; }
     TFileName dir;
     CVideoFetch::YtDir(iFs, dir);
     TBuf<80> t;
     if (iDl->Busy()) t.Format(_L("Download queued (%d waiting)"), iDlQueue.Count());
-    else t.Format(_L("Downloading to %S"), &dir);
+    else t.Format(_L("Downloading %dp to %S"), h, &dir);
     Toast(t);
     StartNextDownload();
+    VideosListChanged();
 }
 
 void CRealModel::StartNextDownload()
 {
     while (!iDl->Busy() && iDlQueue.Count()) {
         CUiItem* it = iDlQueue[0];
-        TInt err = iDl->Start(*it->iId, iSvc->Settings().iVideoHeight, ETrue);
-        LogF("download: start %d", err);
+        iDlPermille = 0;
+        TInt err = iDl->Start(*it->iId, iDlHeights[0], ETrue);
+        LogF("download: start %d, up to %dp", err, iDlHeights[0]);
         if (err == KErrNone) return;
         iDlQueue.Remove(0);
+        iDlHeights.Remove(0);
         delete it;
     }
 }
 
-void CRealModel::DlProgress(TInt /*aStage*/, TInt /*aPermille*/) {}
-
-void CRealModel::DlDone(TInt aErr, const TDesC& aPath, const TDesC& aMsg)
+TBool CRealModel::Downloading(const CUiItem& aItem) const
 {
+    for (TInt i = 0; i < iDlQueue.Count(); i++) if (*iDlQueue[i]->iId == *aItem.iId) return ETrue;
+    return EFalse;
+}
+
+// aItem may be a row of the list that is built again here
+void CRealModel::CancelDownload(const CUiItem& aItem)
+{
+    for (TInt i = 0; i < iDlQueue.Count(); i++) {
+        if (*iDlQueue[i]->iId != *aItem.iId) continue;
+        if (i == 0 && iDl->Busy()) iDl->Cancel();       // deletes its pieces
+        delete iDlQueue[i];
+        iDlQueue.Remove(i);
+        iDlHeights.Remove(i);
+        LogF("download: cancelled, %d left", iDlQueue.Count());
+        Toast(_L("Download cancelled"));
+        StartNextDownload();
+        VideosListChanged();
+        return;
+    }
+}
+
+void CRealModel::DlProgress(TInt /*aStage*/, TInt aPermille)
+{
+    iDlPermille = aPermille;
+    Notify(EChgPosition);                        // only a redraw
+}
+
+TInt CRealModel::DownloadProgress(const CUiItem& aItem, TDes& aText)
+{
+    for (TInt i = 0; i < iDlQueue.Count(); i++) {
+        if (*iDlQueue[i]->iId != *aItem.iId) continue;
+        if (i > 0 || !iDl->Busy()) { aText.Format(_L("%dp \x00B7 Waiting"), iDlHeights[i]); return 0; }
+        TInt pm = Max(0, Min(1000, iDlPermille));
+        aText.Format(_L("%dp \x00B7 %d%%"), iDl->Height() ? iDl->Height() : iDlHeights[0], pm / 10);
+        return pm;
+    }
+    return -1;
+}
+
+void CRealModel::VideosListChanged()
+{
+    if (iHost && iHost->HostPageKey() == EKeyVideosList) TRAP_IGNORE(VideosListL(ETrue));
+}
+
+void CRealModel::DlDone(TInt aErr, const TDesC& aDone, const TDesC& aMsg)
+{
+    TFileName path(aDone);
+    TInt height = iDl->Height();
     CUiItem* it = iDlQueue.Count() ? iDlQueue[0] : NULL;
-    if (it) iDlQueue.Remove(0);
+    if (it) { iDlQueue.Remove(0); iDlHeights.Remove(0); }
+    if (aErr == KErrNone && it) aErr = NameDownload(*it, path);
     TBuf<200> t;
     if (aErr == KErrNone) {
         t.Copy(_L("Saved "));
-        t.Append(aPath.Left(120));
+        t.Append(path.Left(180));
     } else {
         t.Copy(_L("Download failed: "));
         t.Append(aMsg.Left(100));
     }
     LogF("download: done %d", aErr);
-    if (aErr == KErrNone && it) TRAP_IGNORE(NoteDownloadL(*it));
-    if (iVideo && iVideo->Shown()) { iVideo->SetMessage(t); WatchInfo(); }
+    if (aErr == KErrNone && it) TRAP_IGNORE(NoteDownloadL(*it, path, height));
+    if (iVideo && iVideo->Shown()) { VideoSay(t); WatchInfo(); }
     else Toast(t);
     delete it;
     StartNextDownload();
+    VideosListChanged();
 }
 
 // ------------------------------------------------------------------ sleep timer (once a second)
@@ -529,7 +673,7 @@ void CRealModel::VideoSleepTick()
     iSleepEnd = TTime(0);
     iPlayer->SetSleepMinutes(0);
     iVideo->Pause();
-    iVideo->SetMessage(_L("Sleep timer: paused"));
+    VideoSay(_L("Sleep timer: paused"));
     LogLine("sleep: video paused");
 }
 
@@ -538,7 +682,7 @@ void CRealModel::VideoSleepTick()
 // list has titles; a line whose file is gone is skipped.
 _LIT(KVideoIndex, "videos.txt");
 
-void CRealModel::NoteDownloadL(const CUiItem& aItem)
+void CRealModel::NoteDownloadL(const CUiItem& aItem, const TDesC& aPath, TInt aHeight)
 {
     TFileName p;
     CVideoFetch::YtDir(iFs, p);
@@ -548,6 +692,12 @@ void CRealModel::NoteDownloadL(const CUiItem& aItem)
     line += aItem.iRawTitle ? tc::Str8(*aItem.iRawTitle) : tc::ToUtf8(*aItem.iTitle);
     line += '\t';
     line += tc::ToUtf8(aItem.iSub->Length() ? *aItem.iSub : *aItem.iArtist);
+    for (size_t i = 0, tabs = 0; i < line.size(); i++) if (line[i] == '\t' && ++tabs > 2) line[i] = ' ';
+    line += '\t';
+    line += tc::ToUtf8(TParsePtrC(aPath).NameAndExt());
+    TBuf8<16> h;
+    h.Format(_L8("\t%d"), aHeight);
+    line += tc::Str8(h);
     line += "\r\n";
     for (size_t i = 0; i + 2 < line.size(); i++) if (line[i] == '\r' || line[i] == '\n') line[i] = ' ';
     RFile f;
@@ -561,58 +711,41 @@ void CRealModel::NoteDownloadL(const CUiItem& aItem)
     CleanupStack::PopAndDestroy(&f);
 }
 
-void CRealModel::VideosListL()
+void CRealModel::VideosListL(TBool aReplace)
 {
     RPointerArray<CUiItem> items;
     CleanupStack::PushL(TCleanupItem(ResetVideoItems, &items));
+    for (TInt i = 0; i < iDlQueue.Count(); i++) {       // the ones on their way come first
+        CUiItem* c = iDlQueue[i]->CloneL();
+        if (items.Append(c) != KErrNone) { delete c; break; }
+    }
     VideoIndexItemsL(items);
     if (iHost) iHost->HostListL(_L("Downloaded videos"),
                                 _L("No downloaded videos yet. Open a video, tap the three dots, then Download video."),
-                                items, EKeyVideosList, EFalse);
+                                items, EKeyVideosList, aReplace);
     CleanupStack::PopAndDestroy();
 }
 
 // the videos in videos.txt that are still on the phone, newest first, each id once
 void CRealModel::VideoIndexItemsL(RPointerArray<CUiItem>& aItems)
 {
-    TFileName p;
-    CVideoFetch::YtDir(iFs, p);
-    p.Append(KVideoIndex);
     RPointerArray<CUiItem>& items = aItems;
-    RFile f;
-    if (f.Open(iFs, p, EFileRead | EFileShareReadersOnly) == KErrNone) {
-        CleanupClosePushL(f);
-        TInt size = 0;
-        f.Size(size);
-        HBufC8* buf = HBufC8::NewLC(Min(size, 0x80000));
-        TPtr8 b = buf->Des();
-        User::LeaveIfError(f.Read(b));
-        yt::Str all = tc::Str8(b);
-        CleanupStack::PopAndDestroy(buf);
-        CleanupStack::PopAndDestroy(&f);
-        // newest first, each id once
-        size_t end = all.size();
-        while (end > 0) {
-            size_t start = end;
-            while (start > 0 && all[start - 1] != '\n') start--;
-            yt::Str ln = all.substr(start, end - start);
-            end = start > 0 ? start - 1 : 0;
-            while (!ln.empty() && (ln[ln.size() - 1] == '\r' || ln[ln.size() - 1] == '\n')) ln = ln.substr(0, ln.size() - 1);
-            size_t t1 = ln.find('\t');
-            if (t1 == yt::Str::npos || t1 == 0) continue;
-            size_t t2 = ln.find('\t', t1 + 1);
-            yt::Str id = ln.substr(0, t1);
-            yt::Str title = ln.substr(t1 + 1, t2 == yt::Str::npos ? yt::Str::npos : t2 - t1 - 1);
-            yt::Str sub = t2 == yt::Str::npos ? yt::Str() : ln.substr(t2 + 1);
-            TBool dup = EFalse;
-            for (TInt i = 0; i < items.Count() && !dup; i++) if (*items[i]->iId == tc::Ptr8(id)) dup = ETrue;
-            if (dup) continue;
-            yt::Str thumb = yt::VideoThumb(id);
-            CUiItem* it = CUiItem::NewL(EKindVideo, id.c_str(), title.c_str(), sub.c_str(), NULL, sub.c_str(),
-                                        thumb.c_str(), 0);
-            if (!VideoSaved(*it)) { delete it; continue; }
-            if (items.Append(it) != KErrNone) { delete it; break; }
-        }
+    yt::Str all;
+    CVideoFetch::ReadIndex(iFs, all);
+    TFileName p;
+    size_t end = all.size();
+    while (end > 0) {
+        yt::Str ln = CVideoFetch::LineBefore(all, end);
+        yt::Str id = yt::TabField(ln, 0), title = yt::TabField(ln, 1), sub = yt::TabField(ln, 2);
+        if (id.empty() || title.empty()) continue;
+        TBool dup = EFalse;
+        for (TInt i = 0; i < items.Count() && !dup; i++) if (*items[i]->iId == tc::Ptr8(id)) dup = ETrue;
+        TInt h = 0;
+        if (dup || !CVideoFetch::LineFile(iFs, ln, p, h)) continue;
+        yt::Str thumb = yt::VideoThumb(id);
+        CUiItem* it = CUiItem::NewL(EKindVideo, id.c_str(), title.c_str(), sub.c_str(), NULL, sub.c_str(),
+                                    thumb.c_str(), 0);
+        if (items.Append(it) != KErrNone) { delete it; break; }
     }
 }
 
@@ -654,7 +787,13 @@ void CRealModel::WatchInfoL(TBool aNewVideo)
         if (!iSvc->iLastChannel.empty()) SetFromUtf8L(w.iChannel, iSvc->iLastChannel);
         SetFromUtf8L(w.iSubs, iSvc->iLastSubs);
         SetFromUtf8L(w.iLikes, iSvc->iLastLikes);
-        SetFromUtf8L(w.iDesc, iSvc->iLastDesc);
+        yt::Str desc = iSvc->iLastDesc;
+        if (iHost->HostGpu()) {                  // that screen shows its lines: U+2028 gets through the clean-up
+            desc = yt::Str();
+            const yt::Str& d = iSvc->iLastDesc;
+            for (size_t i = 0; i < d.size(); i++) if (d[i] == '\n') desc += "\xE2\x80\xA8"; else desc += d[i];
+        }
+        SetFromUtf8L(w.iDesc, desc);
         if (!iSvc->iLastChannelThumb.empty()) CUiWatchInfo::Set8L(w.iAvatar, tc::Ptr8(iSvc->iLastChannelThumb));
         CUiWatchInfo::Set8L(w.iChannelId, tc::Ptr8(iSvc->iLastChannelId));
         w.iLike = iSvc->iLastLikeStatus;
@@ -666,13 +805,17 @@ void CRealModel::WatchInfoL(TBool aNewVideo)
 
 void CRealModel::WatchBtnL(TInt aBtn)
 {
-    if (!iVideoItem) return;
-    CUiItem* it = iVideoItem->CloneL();      // WatchL / LeaveVideo may replace iVideoItem
+    // the screens drawn by the graphics chip have the same buttons for a video's sound alone
+    TBool sound = iHost && iHost->HostGpu() && !Bare();
+    const CUiItem* on = sound ? iCurrent : iVideoItem;
+    if (!on) return;
+    CUiItem* it = on->CloneL();      // WatchL / LeaveVideo may replace iVideoItem
     CleanupStack::PushL(it);
     TBool same = tc::Ptr8(iSvc->iLastWatch) == *it->iId;
     switch (aBtn) {
     case EWBLike:
     case EWBDislike: {
+        if (sound) { ToggleLike(*it); break; }
         if (!iSvc->SignedIn()) { Toast(_L("Sign in to rate videos: tap You, then Sign in")); break; }
         TInt want = aBtn == EWBLike ? 1 : -1;
         RateVideo(*it, same && iSvc->iLastLikeStatus == want ? 0 : want);
@@ -693,8 +836,10 @@ void CRealModel::WatchBtnL(TInt aBtn)
                                    NULL, NULL, iSvc->iLastSubs.c_str(),
                                    iSvc->iLastChannelThumb.empty() ? NULL : iSvc->iLastChannelThumb.c_str(), 0);
         CleanupStack::PushL(c);
-        if (iVideo && iVideo->Shown() && iVideo->Playing()) iVideo->Pause();
-        LeaveVideo();
+        if (!iHost || !iHost->HostGpu()) {       // else it plays on in the small player
+            if (iVideo && iVideo->Shown() && iVideo->Playing()) iVideo->Pause();
+            LeaveVideo();
+        }
         if (iHost) iHost->HostOpenL(EPageDetail, c);
         CleanupStack::PopAndDestroy(c);
         break; }
@@ -702,7 +847,7 @@ void CRealModel::WatchBtnL(TInt aBtn)
         if (VideoSaved(*it)) Toast(_L("Already on the phone: You tab, Downloads"));
         else DownloadVideo(*it);
         break;
-    case EWBListen: ListenL(*it); break;
+    case EWBListen: if (sound) WatchOneL(*it, iPlayer->PositionMs()); else ListenL(*it); break;
     case EWBSave: AddToPlaylistL(*it); break;
     case EWBQuality: QualityMenuL(); break;
     case EWBComments: OpenCommentsL(*it); break;

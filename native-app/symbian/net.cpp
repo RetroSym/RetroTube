@@ -100,6 +100,19 @@ static void CopyN(char* aDst, const TDesC8& aSrc)
 
 enum { W_RESOLVER, W_SOCKET, W_CONN };
 
+// One kept-open connection per server. Watching while downloading alternates between two or three
+// servers: with a single connection each piece opened a new one, and the phone's connect then
+// often hung for 9 s.
+const TInt KLanes = 4;
+struct TLane
+{
+    RSocket iSock;
+    TBool iSockOpen;
+    rtls_ctx* iCtx;
+    char iHost[RTLS_HOST_MAX];
+    TInt iUse;
+};
+
 struct TIapList;
 
 class CWorker
@@ -114,13 +127,13 @@ public:
     TInt iConnIap;
     TBool iFreshConn;
     RHostResolver iRes;
-    RSocket iSock;
-    TBool iSockOpen;
+    TLane iLanes[KLanes];
+    TInt iL;                // the lane of the running job
+    TInt iLaneClock;
     RTimer iTimer;
     TJob* iJob;
     TBool iPreempted;
     TBool iSawReuse;
-    rtls_ctx* iCtx;
     RFile iFile;
     TBool iFileOpen;
     TUint8* iFbuf;
@@ -143,6 +156,8 @@ public:
     void Entropy(unsigned char* aBuf, size_t aLen);
     void RunJob(TJob* aJob);
     void SetupIo();
+    TLane& L() { return iLanes[iL]; }
+    void PickLane(const char* aUrl);
     void DropConn();
     TInt Flush();
     TBool ShouldAbort();
@@ -194,14 +209,16 @@ void CWorker::CancelOp(TInt aWhich)
 {
     switch (aWhich) {
     case W_RESOLVER: iRes.Cancel(); break;
-    case W_SOCKET: iSock.CancelAll(); break;
+    case W_SOCKET: L().iSock.CancelAll(); break;
     case W_CONN: iConn.Close(); iConnOpen = EFalse; iConnUp = EFalse; break;
     }
 }
 
 void CWorker::StopNet()
 {
-    if (iSockOpen) { iSock.Close(); iSockOpen = EFalse; }
+    DropConn();                             // the other lanes' connections end with the network
+    for (TInt i = 0; i < KLanes; i++)
+        if (iLanes[i].iSockOpen) { iLanes[i].iSock.Close(); iLanes[i].iSockOpen = EFalse; }
     if (iConnOpen) { iConn.Close(); iConnOpen = EFalse; }
     iConnUp = EFalse;
 }
@@ -437,7 +454,7 @@ void CWorker::Entropy(unsigned char* aBuf, size_t aLen)
     e.tid = (TUint32)RThread().Id();
     e.pid = (TUint32)RProcess().Id();
     e.sp = (TUint32)&e;
-    e.heap = (TUint32)iCtx;
+    e.heap = (TUint32)L().iCtx;
     TInt biggest = 0;
     e.heapsz = (TUint32)User::Available(biggest) ^ ((TUint32)biggest << 7);
     for (TInt j = 0; j < 16; j++) {
@@ -446,7 +463,7 @@ void CWorker::Entropy(unsigned char* aBuf, size_t aLen)
         e.jitter[j] = User::FastCounter() - a;
     }
     Mem::Copy(e.timings, iTimings, sizeof iTimings);
-    rtls_entropy_add(iCtx, &e, sizeof e);
+    rtls_entropy_add(L().iCtx, &e, sizeof e);
 
     TPtr8 out(aBuf, 0, (TInt)aLen);
     out.SetLength((TInt)aLen);
@@ -509,15 +526,15 @@ static int cb_connect(void* ctx, const char* host, int port, int* oserr)
         for (TInt i = 0; i < n; i++) {
             TInetAddr addr = addrs[i];
             addr.SetPort(port);
-            err = w->iSock.Open(w->iSs, KAfInet, KSockStream, KProtocolInetTcp, w->iConn);
+            err = w->L().iSock.Open(w->iSs, KAfInet, KSockStream, KProtocolInetTcp, w->iConn);
             if (err != KErrNone) { lastErr = err; break; }
-            w->iSockOpen = ETrue;
+            w->L().iSockOpen = ETrue;
             TRequestStatus st;
-            w->iSock.Connect(addr, st);
+            w->L().iSock.Connect(addr, st);
             err = w->Wait(st, n > 1 ? KPerAddrSecs : KConnectSecs, W_SOCKET);
             if (err == KErrNone) return 0;
-            w->iSock.Close();
-            w->iSockOpen = EFalse;
+            w->L().iSock.Close();
+            w->L().iSockOpen = EFalse;
             if (err == KErrCancel) return RTLS_E_CANCEL;
             lastErr = err;
         }
@@ -533,7 +550,7 @@ static int cb_send(void* ctx, const unsigned char* buf, size_t len, int* oserr)
     CWorker* w = W(ctx);
     TPtrC8 p(buf, (TInt)len);
     TRequestStatus st;
-    w->iSock.Write(p, st);
+    w->L().iSock.Write(p, st);
     TInt err = w->Wait(st, KIoSecs, W_SOCKET);
     if (err == KErrNone) return (int)len;
     *oserr = err;
@@ -548,7 +565,7 @@ static int cb_recv(void* ctx, unsigned char* buf, size_t len, int* oserr)
     TPtr8 p(buf, 0, (TInt)len);
     TSockXfrLength xl;
     TRequestStatus st;
-    w->iSock.RecvOneOrMore(p, 0, st, xl);
+    w->L().iSock.RecvOneOrMore(p, 0, st, xl);
     TInt err = w->Wait(st, KIoSecs, W_SOCKET);
     if (err == KErrNone) return p.Length() > 0 ? p.Length() : RTLS_IO_EOF;
     if (err == KErrEof) return RTLS_IO_EOF;
@@ -561,7 +578,7 @@ static int cb_recv(void* ctx, unsigned char* buf, size_t len, int* oserr)
 static void cb_close(void* ctx)
 {
     CWorker* w = W(ctx);
-    if (w->iSockOpen) { w->iSock.Close(); w->iSockOpen = EFalse; }
+    if (w->L().iSockOpen) { w->L().iSock.Close(); w->L().iSockOpen = EFalse; }
 }
 
 static void cb_entropy(void* ctx, unsigned char* buf, size_t len) { W(ctx)->Entropy(buf, len); }
@@ -666,7 +683,10 @@ void CWorker::SetupIo()
 
 void CWorker::DropConn()
 {
-    if (iCtx && rtls_idle(iCtx)) rtls_drop(iCtx, &iIo);
+    TInt now = iL;                          // closing goes through cb_close, which uses the current lane
+    for (iL = 0; iL < KLanes; iL++)
+        if (L().iCtx && rtls_idle(L().iCtx)) rtls_drop(L().iCtx, &iIo);
+    iL = now;
 }
 
 static const char* Host(const char* aUrl, char* aBuf, TInt aCap)
@@ -679,9 +699,26 @@ static const char* Host(const char* aUrl, char* aBuf, TInt aCap)
     return aBuf;
 }
 
+// the lane that last talked to this server, else the one unused for longest
+void CWorker::PickLane(const char* aUrl)
+{
+    char host[RTLS_HOST_MAX];
+    Host(aUrl, host, sizeof host);
+    TPtrC8 h((const TUint8*)host);
+    TInt best = 0;
+    for (TInt i = 0; i < KLanes; i++) {
+        if (h == TPtrC8((const TUint8*)iLanes[i].iHost)) { best = i; break; }
+        if (iLanes[i].iUse < iLanes[best].iUse) best = i;
+    }
+    iL = best;
+    CopyN(L().iHost, h);
+    L().iUse = ++iLaneClock;
+}
+
 void CWorker::RunJob(TJob* aJob)
 {
     iJob = aJob;
+    PickLane(aJob->iUrl);
     iFileOpen = EFalse;
     iFlen = 0;
     iPreempted = EFalse;
@@ -689,7 +726,7 @@ void CWorker::RunJob(TJob* aJob)
     aJob->iBodyLen = 0;
     aJob->iDone = 0;
     aJob->iTotal = -1;
-    if (rtls_idle(iCtx) && (!iConnUp || iConnIap != aJob->iIap)) DropConn();
+    if (!iConnUp || iConnIap != aJob->iIap) DropConn();
 
     TTime now;
     now.UniversalTime();
@@ -711,7 +748,7 @@ void CWorker::RunJob(TJob* aJob)
         req.body = aJob->iPost;
         req.body_len = (size_t)aJob->iPostLen;
         req.method = aJob->iPost ? "POST" : "GET";
-        code = rtls_request(iCtx, aJob->iUrl, &req, &iIo, days, secs, res);
+        code = rtls_request(L().iCtx, aJob->iUrl, &req, &iIo, days, secs, res);
         t1.UniversalTime();
         ms = (TInt)(t1.MicroSecondsFrom(t0).Int64() / 1000);
     }
@@ -830,15 +867,21 @@ static TInt WorkerMain(TAny* aArg)
     TInt err = w->iFs.Connect();
     if (err == KErrNone) err = w->iSs.Connect();
     if (err == KErrNone) err = w->iTimer.CreateLocal();
-    w->iCtx = (rtls_ctx*)User::Alloc(rtls_ctx_size());
     w->iFbuf = (TUint8*)User::Alloc(KFileBuf);
-    if (err == KErrNone && (!w->iCtx || !w->iFbuf)) err = KErrNoMemory;
+    if (!w->iFbuf && err == KErrNone) err = KErrNoMemory;
+    for (TInt i = 0; i < KLanes; i++) {
+        rtls_ctx* c = (rtls_ctx*)User::AllocZ(rtls_ctx_size());
+        w->iLanes[i].iCtx = c;
+        if (c) rtls_init(c);
+        else if (err == KErrNone) err = KErrNoMemory;
+    }
     if (err == KErrNone) {
-        rtls_init(w->iCtx);
         w->SetupIo();
-        TUint32 seed[4] = { User::FastCounter(), Math::Random(), User::TickCount(), (TUint32)w };
-        rtls_entropy_add(w->iCtx, seed, sizeof seed);
-        LogF("net: worker up, ctx %d bytes", (TInt)rtls_ctx_size());
+        for (TInt i = 0; i < KLanes; i++) {
+            TUint32 seed[4] = { User::FastCounter(), Math::Random(), User::TickCount(), (TUint32)w };
+            rtls_entropy_add(w->iLanes[i].iCtx, seed, sizeof seed);
+        }
+        LogF("net: worker up, %d connections of %d bytes", KLanes, (TInt)rtls_ctx_size());
     } else {
         LogF("net: worker start failed %d", err);
     }
@@ -869,7 +912,7 @@ static TInt WorkerMain(TAny* aArg)
     w->iSs.Close();
     w->iTimer.Close();
     w->iFs.Close();
-    User::Free(w->iCtx);
+    for (TInt i = 0; i < KLanes; i++) User::Free(w->iLanes[i].iCtx);
     User::Free(w->iFbuf);
     delete w;
     delete cleanup;

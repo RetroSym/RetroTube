@@ -1,5 +1,6 @@
 // See vconv.h
 #include "vconv.h"
+#include <string.h>
 
 namespace yt {
 
@@ -25,6 +26,7 @@ Item VToItem(const VItem& v)
     case VKVideo:
         it.kind = KVideo;
         it.id = v.id;
+        it.params = v.channelId;        // whose video: the channel's page
         if (v.upcoming) it.dur = "Upcoming";
         else if (v.live) it.dur = "LIVE";
         else if (v.durSecs > 0) it.dur = v.badge;
@@ -158,6 +160,36 @@ void VCommentsToItems(const VComments& c, Vec<Item>& out)
         if (!v.replies.empty()) Join(it.sub, v.replies);
         out.push_back(it);
     }
+}
+
+Str SafeFileName(const Str& title)
+{
+    Str out;
+    for (size_t i = 0; i < title.size(); i++) {
+        unsigned char c = (unsigned char)title[i];
+        if (c < 32 || c == 127 || strchr("\\/:*?\"<>|", c)) c = ' ';
+        if (c == ' ' && (out.empty() || out[out.size() - 1] == ' ')) continue;
+        out += (char)c;
+    }
+    size_t n = out.size();
+    if (n > 180) {
+        n = 180;
+        while (n > 0 && ((unsigned char)out[n] & 0xC0) == 0x80) n--;    // to the start of a letter
+    }
+    while (n > 0 && (out[n - 1] == ' ' || out[n - 1] == '.')) n--;
+    return out.substr(0, n);
+}
+
+Str TabField(const Str& line, int n)
+{
+    size_t from = 0;
+    for (; n > 0; n--) {
+        size_t t = line.find('\t', from);
+        if (t == Str::npos) return Str();
+        from = t + 1;
+    }
+    size_t end = line.find('\t', from);
+    return line.substr(from, end == Str::npos ? Str::npos : end - from);
 }
 
 } // namespace yt

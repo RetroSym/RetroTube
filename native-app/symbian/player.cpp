@@ -394,6 +394,13 @@ void CPlayer::Stop()
     SetState(EPlayIdle);
 }
 
+void CPlayer::Forget()
+{
+    Stop();
+    iQ->Clear();
+    iObs.PlayerChanged();
+}
+
 void CPlayer::PrepareAt(TInt aMs)
 {
     iPosMs = aMs > 0 ? aMs : 0;   // MapcInitComplete / Resume seek here

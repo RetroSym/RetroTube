@@ -82,7 +82,8 @@ public:
     // ---- requests
     TInt EnsureSession();                                          // -> SessionReady
     TInt Home(const TDesC8& aChipParams = KNullDesC8);             // signed in: FEwhat_to_watch (chips ignored for now)             // chip params from yt::Home.chips[i].params
-    TInt HomeMore(const yt::Str& aCont);
+    TInt HomePopular(const TDesC8& aQuery);        // without an account: this week's most watched videos
+    TInt HomeMore(const yt::Str& aCont, TBool aPopular);
     TInt Explore();                                                // RetroTube: the Subscriptions feed
     TInt Search(const TDesC& aQuery, const char* aFilter = "");  // "" all, videos, channels (artists), playlists, today, week, short, long, new; stored in recents
     TInt SearchMore(const yt::Str& aCont);

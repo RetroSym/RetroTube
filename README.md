@@ -10,13 +10,16 @@ when YouTube changes.
 
 ## Features
 
-- Home, Subscriptions and You tabs, search with suggestions, channels and playlists, in a layout
-  like the Android YouTube app (big 16:9 video cards, round channel pictures).
+- Drawn by the phone's graphics chip (OpenGL ES 2): swiping Home, Subscriptions and You pages, a
+  16:9 cover flow, search with suggestions, channels and playlists, a small player at the bottom.
+- Home works without an account: this week's most watched videos, with the chips Popular, Music,
+  Trailers, Gaming, News, Sports, Comedy and Tech.
 - Watch screen: the video on top, title and description, channel row with Subscribe, like and
   dislike, comments under the video, Up next with autoplay.
 - Streams while it loads and seeks while playing; quality picker (360p first), portrait and full
   screen landscape playback, sound-only background play with the volume keys, sleep timer.
-- Downloads videos to the memory card (`F:\YT`).
+- Downloads videos to the memory card (`F:\YT`) under the video's name, asks for the resolution first (up to 720p)
+  and shows the progress in You > Downloads.
 - Optional sign-in with a `cookie.txt` from your browser for your own feeds.
 - Picks a working access point by itself (tries each saved connection in turn).
 - Logs to `E:\retrotube_log.txt` (F: or C:\data\ without E:) to help find problems.
@@ -25,7 +28,7 @@ when YouTube changes.
 
 - Nokia 808 PureView or another Symbian Belle phone with a 360x640 touch screen. Non-touch
   phones such as the N79 and N82 cannot use it.
-- Install `RetroTube-Native-<version>.sis` from the releases page to E:. It is self-signed:
+- Install `RetroTube-<version>.sis` from the releases page to E:. It is self-signed:
   allow installs of all software in App. mgr. settings.
 - Optional sign-in: put your browser's youtube.com cookies in `cookie.txt` (Netscape format)
   in `E:\Data\RetroTube\` on the phone (`F:\Data\RetroTube\` on a phone without an E: drive),
@@ -33,7 +36,24 @@ when YouTube changes.
 
 ## Version history
 
-Status: 0.4.8. 0.1.0 ran on the 808 (search and watching). 0.2.0 streams while it loads and
+Current version: 0.5.5, tested on a Nokia 808 on 2026-12-26.
+
+- 0.5.5: a downloaded file is named after the video (0.5.4 tried this, but the rename failed on the phone).
+- 0.5.3: a cross, or Cancel download in the menu, stops a download. Subscriptions says how to
+  sign in when there is no valid cookie. A saved video shows its real resolution, also odd
+  heights such as 676p. Up to four server connections stay open, which removed stalls of
+  9 to 19 seconds.
+- 0.5.2: a progress bar for each download in You > Downloads. One slow picture no longer holds
+  back the others, and watching a video no longer breaks its own download.
+- 0.5.1: Home without an account, a resolution question before each download, line breaks in
+  descriptions, missing pictures are asked for again, installer named `RetroTube-<version>.sis`.
+- 0.5.0: a new look drawn by the graphics chip. On the 808 lists run at about 60 frames per
+  second and the average over a session is 42 to 50; the turn to full screen stops the picture
+  for about 0.7 s. An empty file `nogpu.txt` in `\Data\RetroTube\` brings back the older screens.
+- 0.4.8: Exit closes the app, storage on E:, F: or C:, no thumbnails in the phone's Gallery,
+  offline mode, search in the downloads.
+
+Older versions: 0.1.0 ran on the 808 (search and watching). 0.2.0 streams while it loads and
 seeks while playing. 0.3.0 looks like the Android YouTube app: a new icon, big 16:9 video cards
 with the channel picture on Home, Subscriptions, search and channels, 16:9 rows in playlists and
 the library, round channel pictures, and the Home / Subscriptions / You tabs. 0.4.0 does the same
@@ -66,10 +86,11 @@ thumbnails are cached as `.rytn` files so the Gallery no longer lists them, Sett
 Offline mode (no network at all, start on the downloaded videos), the search button on the
 Downloaded videos page searches them by title and channel, and the "Offline: no network" note
 shows at most once a minute.
-0.2.0 to 0.4.2 ran on the phone; 0.4.3 to 0.4.8 have not yet. The phone test list is `native-app/TEST.md`.
+The phone test list is `native-app/TEST.md`.
 
 - `native-app/core/` portable C++98: JSON, InnerTube requests and parsers (`ytv`), the
   fragmented-MP4 H.264 + AAC joiner (`mp4`), plus RetroYTM's `ytm`, `hls`, `id3`, `translit`.
+- `native-app/gpu/` the OpenGL ES 2 user interface: pages, cover flow, watch sheet, text and icon drawing.
 - `native-app/tests/` host tests: `cd native-app/tests && sh run.sh` (g++ -std=gnu++98 -Wall).
 - `native-app/tools/mp4join.cpp` the joiner and `mp4window.cpp` the window cutter as PC tools.
 - `native-app/symbian/` the app: RetroYTM's native UI, net (RetroTLS), audio player and
@@ -78,7 +99,7 @@ shows at most once a minute.
   next one is made; a seek past the downloaded part restarts both streams at the sidx entry.
   Download video still saves one whole MP4), `ui_video` (CVideoPlayerUtility screen, portrait and landscape) and
   `real_model_video` (watch, up next, quality, sound only, downloads, comments, likes).
-- `native-app/build.sh` builds and packs `dist/RetroTube-Native-<version>.sis` (self-signed;
+- `native-app/build.sh` builds and packs `dist/RetroTube-<version>.sis` (self-signed;
   the repo sits next to RetroYTM, retrotls, symbian-sdk and retrosend/tools).
 - `tools/` the PC format probe (`yt_formats_probe.py`) and the phone format checks (`TEST-FORMATS.md`).
 
@@ -87,34 +108,34 @@ when `native-app/tests/data/fixtures_signed_in/` is absent.
 
 The S60 SDK is not part of this repository (licence).
 
-## Not verified yet
+## Tested and not tested
 
-Checked on the 808: a 360p H.264 + AAC pair from the VISIONOS client, joined into one MP4,
-plays in sync and seeks in the phone's own Videos app. Everything below still needs the phone:
+Tested on the 808 with 0.5.x, without an account: Home and its chips, search, watching, seeking,
+comments, full screen, the small player, downloads in 360p, 480p and 720p with queue, progress
+and cancel, file names, and watching while a download runs.
 
-- CVideoPlayerUtility drawing into an S60 3rd edition app's window on Belle (the graphics
-  surfaces of Symbian^3 may need a change if the video area stays black).
-- Scaling with SetScaleFactorL, and the landscape switch with SetOrientationL while the main
-  view stays behind the video screen.
-- Streaming: that the phone's player opens each window quickly enough; expect a short pause
-  at each window switch (about every few seconds to minutes, depending on how fast pieces come).
-- Download speed of 1 MB `&range=` pieces over RetroTLS, and how long a long video's join takes.
-- Memory with a 2 MB+ Subscriptions answer (heap raised to 48 MB, network body cap to 8 MB).
-- 480p and 720p playback smoothness; speed control is left out (MMF on S60 3.2 has none).
-- The RemCon volume keys reaching the video screen after each re-registration.
-- The signed-in requests (Home, Subscriptions, library, like) with a live cookie; the field
-  masks were only checked against captured answers.
+Not tested yet:
+
+- Sound-only play and the volume slider in the new screens.
+- The signed-in pages (own Home, Subscriptions, library, like) with a live cookie; they were only
+  checked against captured answers.
+- How smoothly 480p and 720p play.
 - `tests/mp4_check.sh` passes with ffmpeg 6.1.1 but reports "decoded frames differ" with the
-  ffmpeg on the owner's PC (likely a decoder version difference; the phone test is what counts).
+  newer ffmpeg on the owner's PC. The cause is not known; joined files play on the phone.
 
-- Memory with many large 16:9 thumbnails (about 250 KB each; at most 12 large ones are kept,
-  older ones are decoded again from the cached file).
+## Known limits
 
-Known gaps in 0.4.8: Home has no topic chips, the You tab has no history row, Share and Clip
-are not on the watch screen, comments
-show without replies (the first 20 only, no "more"), tapping the channel on the watch screen still
-stops the video (no mini player yet), a streamed video is not kept in the cache (only Download video keeps it),
-browse requests have no field mask yet.
+- Streaming plays in short pieces, with a short pause when one hands over to the next.
+- A video that is already saved cannot be downloaded again in another resolution.
+- Emoji, fancy bold letters and characters such as `: | ? *` are left out of file names.
+- Comments show the first 20, without replies. There is no Share or Clip, and no speed control.
+- A streamed video is not kept; only Download video saves it.
+
+## Support
+
+RetroTube is free. If it is useful to you, you can support its development.
+
+[![Support on Patreon](https://img.shields.io/badge/Support%20on-Patreon-F96854?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/c/manojanasuri)
 
 ## Credit
 

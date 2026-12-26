@@ -23,7 +23,7 @@ static bool Has(const Str& s, const char* sub) { return s.find(sub) != Str::npos
 
 static void TestItem() {
     VItem v;
-    v.kind = VKVideo; v.id = "aqz-KE-bpKQ"; v.title = "Big Buck Bunny"; v.channel = "Blender";
+    v.kind = VKVideo; v.id = "aqz-KE-bpKQ"; v.title = "Big Buck Bunny"; v.channel = "Blender"; v.channelId = "UCblend";
     v.meta = "23M views"; v.badge = "10:35"; v.durSecs = 635; v.thumb = "t";
     Item it = VToItem(v);
     CHECK(it.kind == KVideo);
@@ -31,6 +31,7 @@ static void TestItem() {
     CHECK_EQ(it.artist, "Blender");
     CHECK_EQ(it.dur, "10:35");
     CHECK(it.durSecs == 635);
+    CHECK_EQ(it.params, v.channelId);       // the channel pictures open it
     CHECK_EQ(it.sub, "Blender \xC2\xB7 23M views");
     v.upcoming = true;
     it = VToItem(v);
@@ -135,7 +136,23 @@ static void TestComments() {
     }
 }
 
+static void TestFileNames() {
+    CHECK_EQ(SafeFileName("Drake - NOKIA (Official Music Video)"), "Drake - NOKIA (Official Music Video)");
+    CHECK_EQ(SafeFileName(": A legacy  worth fighting for.  | IPL 2027 | RCB"), "A legacy worth fighting for. IPL 2027 RCB");
+    CHECK_EQ(SafeFileName("AC/DC: \"Who\\Me?\" ..."), "AC DC Who Me");
+    CHECK_EQ(SafeFileName(" ?*. "), "");
+    Str h;
+    for (int i = 0; i < 100; i++) h += "\xE0\xA4\x95";       // 3 bytes each: cut between letters
+    CHECK(SafeFileName(h).size() == 180);
+    CHECK(SafeFileName(Str("a") + h).size() == 178);
+    CHECK_EQ(TabField("id\ttitle\tsub", 0), "id");
+    CHECK_EQ(TabField("id\ttitle\tsub", 2), "sub");
+    CHECK_EQ(TabField("id\ttitle\tsub", 3), "");
+    CHECK_EQ(TabField("id\ttitle\tsub\tName.mp4\t720", 3), "Name.mp4");
+}
+
 int main() {
+    TestFileNames();
     TestItem();
     TestFeed();
     TestWatch();

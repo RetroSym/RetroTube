@@ -61,6 +61,7 @@ public:
     TInt Index() const { return iIndex; }
     void SetIndex(TInt aIndex) { iIndex = aIndex; }
     const TQItem& At(TInt aI) const { return iItems[aI]; }
+    void Clear() { iItems.Reset(); iOrig.Reset(); iIndex = -1; }
     const TQItem* Current() const;          // NULL when empty / index invalid
     TBool Shuffle() const { return iShuffle; }
     TInt Repeat() const { return iRepeat; }

@@ -26,7 +26,6 @@ enum TListKey
     EKeyLocalHub, EKeyLocalSel, EKeyYtHistory, EKeyVideos
     };
 // extra library rows (beside TUiLibKey)
-enum { ELibYtLiked = 20, ELibYtAlbums, ELibYtArtists, ELibYtSongs, ELibSignIn, ELibYtHistory, ELibVideos, ELibGoOnline };
 // settings rows (KSetBench / KSetExit come from ui_page.h)
 enum TSetKey
     {
@@ -116,6 +115,7 @@ CRealModel::~CRealModel()
     delete iCommentsMsg;
     delete iCommentsFor;
     iDlQueue.ResetAndDestroy();
+    iDlHeights.Close();
     delete iLocalSel;
     if (iPlayer && iSvc) SaveResume();
     if (iPlayer) iPlayer->Stop();
@@ -542,16 +542,57 @@ void CRealModel::LoadHome()
     iHomeRetryIn = 0;
     if (!iSvc->SignedIn())
         {
-        // YouTube gives a signed-out visitor an empty home feed: say what to do instead
-        SetFeedError(EFeedHome, _L("Search works without an account. For your home feed, put cookie.txt in "
-                                   "Data\\RetroTube on the card and tap You, then Sign in."), KNullDesC);
+        LoadPopular();
         return;
+        }
+    if (iPopular)
+        {
+        iPopular = EFalse;
+        iChipNames.ResetAndDestroy();
+        iChipParams.ResetAndDestroy();
+        iChip = -1;
         }
     TPtrC8 chip(KNullDesC8);
     if (iChip >= 0 && iChip < iChipParams.Count()) chip.Set(*iChipParams[iChip]);
     iHomeCont = yt::Str();
     if (iMoreReq) { iSvc->Cancel(iMoreReq); iMoreReq = 0; }
     Busy(EFeedHome, iSvc->Home(chip));
+    }
+
+void CRealModel::LoadSubscriptions()
+    {
+    if (!iSvc->SignedIn())
+        SetFeedError(EFeedExplore, _L("Sign in to see your subscriptions: put cookie.txt in Data\\RetroTube "
+                                      "on the card, then tap You, Sign in."), KNullDesC);
+    else if (iCookieBad)
+        SetFeedError(EFeedExplore, _L("Your sign-in has expired. Put a new cookie.txt in Data\\RetroTube "
+                                      "on the card, then tap You, Sign in."), KNullDesC);
+    else Busy(EFeedExplore, iSvc->Explore());
+    }
+
+void CRealModel::LoadPopular()
+    {
+    static const char* const KNames[] = { "Popular", "Music", "Trailers", "Gaming", "News", "Sports", "Comedy", "Tech" };
+    static const char* const KQueries[] = { "trending", "official music video", "official trailer", "gaming", "news",
+                                            "sports highlights", "comedy", "tech review" };
+    const TInt n = sizeof(KNames) / sizeof(KNames[0]);
+    if (!iPopular)
+        {
+        iPopular = ETrue;
+        iChipParams.ResetAndDestroy();
+        iChipNames.ResetAndDestroy();
+        for (TInt i = 0; i < n; i++)
+            {
+            HBufC* t = NULL;
+            TRAP_IGNORE(t = UiFromUtf8L(KNames[i]));
+            if (!t || iChipNames.Append(t) != KErrNone) { delete t; break; }
+            }
+        iChip = 0;
+        }
+    if (iChip < 0 || iChip >= n) iChip = 0;             // a tap on the chosen one: again
+    iHomeCont = yt::Str();
+    if (iMoreReq) { iSvc->Cancel(iMoreReq); iMoreReq = 0; }
+    Busy(EFeedHome, iSvc->HomePopular(TPtrC8((const TUint8*)KQueries[iChip])));
     }
 
 void CRealModel::Request(TInt aFeed, const CUiItem* aItem, const TDesC& aQuery, TInt aFilter)
@@ -564,7 +605,7 @@ void CRealModel::Request(TInt aFeed, const CUiItem* aItem, const TDesC& aQuery, 
         LoadHome();
         break;
     case EFeedExplore:
-        Busy(EFeedExplore, iSvc->Explore());
+        LoadSubscriptions();
         break;
     case EFeedSearch:
         {
@@ -645,7 +686,7 @@ void CRealModel::More(TInt aFeed)
         else iDetailCont = yt::Str();
         return;
         }
-    TInt r = aFeed == EFeedHome ? iSvc->HomeMore(iHomeCont) : iSvc->SearchMore(iSearchCont);
+    TInt r = aFeed == EFeedHome ? iSvc->HomeMore(iHomeCont, iPopular) : iSvc->SearchMore(iSearchCont);
     if (r > 0) { iMoreReq = r; Notify(EChgFeed, aFeed); }
     }
 
@@ -664,7 +705,7 @@ void CRealModel::ReloadRoots()
     {
     LoadHome();
     if (OfflineMode()) return;
-    if (iState[EFeedExplore] != ELoadNone) Busy(EFeedExplore, iSvc->Explore());
+    if (iState[EFeedExplore] != ELoadNone) LoadSubscriptions();
     }
 
 // ------------------------------------------------------------------ service results
@@ -688,6 +729,7 @@ void CRealModel::HomeReady(TInt aReq, const yt::Home& aHome, TBool aMore)
         }
     if (aReq != iReq[EFeedHome]) return;
     if (iSvc->Settings().iLastOffline) { iSvc->Settings().iLastOffline = EFalse; iSvc->Settings().Save(); }
+    if (!iPopular && !aHome.shelves.size()) { LoadPopular(); return; }     // the cookie is too old: no feed of one's own
     iHomeCont = aHome.cont;
     if (aHome.chips.size() && iChipNames.Count() == 0)
         {
@@ -930,6 +972,7 @@ void CRealModel::AccountReady(TInt aReq, TBool aSignedIn, const yt::Account& aAc
     if (aReq != iAccountReq) return;
     iAccountReq = 0;
     iHavePlaylists = EFalse;
+    iCookieBad = !aSignedIn;
     if (aSignedIn)
         {
         if (!iAuthQuiet)
@@ -944,7 +987,10 @@ void CRealModel::AccountReady(TInt aReq, TBool aSignedIn, const yt::Account& aAc
             }
         }
     else
+        {
         Toast(_L("The sign-in cookie is not valid any more"));
+        if (iState[EFeedExplore] != ELoadNone && !OfflineMode()) LoadSubscriptions();
+        }
     Notify(EChgLibrary);
     }
 
@@ -1169,6 +1215,7 @@ void CRealModel::PlayerVolumeChanged(TInt aStep)
     CSettings& st = iSvc->Settings();
     if (st.iVolumeStep != aStep) { st.iVolumeStep = aStep; st.Save(); }
     if (!iStarted) return;
+    if (iHost && iHost->HostGpu()) { if (iFg) iHost->HostVolume(); return; }
     TBuf<32> t;
     t.Format(_L("Volume %d / 10"), aStep);
     Toast(t);
@@ -1319,6 +1366,17 @@ void CRealModel::Dislike(const CUiItem& aItem)
 void CRealModel::Command(TInt aCmd, const CUiItem* aItem, TInt aArg)
     {
     CSettings& st = iSvc->Settings();
+    if (Bare())
+        switch (aCmd)
+            {
+        case ECmdToggle: case ECmdNext: case ECmdPrev: case ECmdSeekMs: case ECmdVolumeTo: case ECmdPlayerMenu:
+            {
+            TRAPD(err, VideoCommandL(aCmd, aArg));
+            if (err != KErrNone) LogF("video command %d: %d", aCmd, err);
+            return;
+            }
+        default: break;
+            }
     switch (aCmd)
         {
     case ECmdToggle: if (iPlayer->Current()) iPlayer->Toggle(); break;
@@ -1349,6 +1407,7 @@ void CRealModel::Command(TInt aCmd, const CUiItem* aItem, TInt aArg)
         break;
         }
     case ECmdVolume: iPlayer->SetVolumeStep(aArg > 0 ? 1 : -1); break;
+    case ECmdVolumeTo: iPlayer->SetVolume(aArg); break;
     case ECmdItemMenu:
         if (aItem)
             {
@@ -1410,6 +1469,8 @@ void CRealModel::SetSetting(TInt aKey, TInt aValue)
 // ------------------------------------------------------------------ dialogs
 TInt CRealModel::Choose(const TDesC& aTitle, const MDesCArray& aOptions)
     {
+    TInt g = iHost ? iHost->HostChoose(aTitle, aOptions) : KErrNotSupported;
+    if (g != KErrNotSupported) return g;
     TInt idx = -1;
     TInt ok = 0;
     TRAPD(err,
@@ -1426,6 +1487,8 @@ TInt CRealModel::Choose(const TDesC& aTitle, const MDesCArray& aOptions)
 
 TBool CRealModel::QueryText(const TDesC& aPrompt, TDes& aText)
     {
+    TInt g = iHost ? iHost->HostText(aPrompt, aText) : KErrNotSupported;
+    if (g != KErrNotSupported) return g;
     TInt ok = 0;
     TRAPD(err,
         CAknTextQueryDialog* dlg = CAknTextQueryDialog::NewL(aText);
@@ -1449,6 +1512,7 @@ void CRealModel::DlLabel(const CUiItem& aItem, TDes& aOut)
 TInt CRealModel::DownloadMark(const CUiItem& aItem)
     {
     if (!aItem.IsTrack() || aItem.iId->Length() == 0 || aItem.iId->Length() > 24) return 0;
+    for (TInt i = 0; i < iDlQueue.Count(); i++) if (*iDlQueue[i]->iId == *aItem.iId) return 1;
     TBuf<24> id;
     tc::ToUtf16(*aItem.iId, id);
     if (!iPlayer->IsDownload(id)) return 0;
@@ -1564,7 +1628,14 @@ void CRealModel::ToggleDownload(const CUiItem& aItem)
 void CRealModel::ItemMenuL(const CUiItem& aIt)
     {
     if (aIt.iKind == EKindText) return;
-    if (aIt.iKind == EKindVideo) { VideoItemMenuL(aIt); return; }
+    if (aIt.iKind == EKindVideo)
+        {
+        CUiItem* c = aIt.CloneL();          // a download that ends rebuilds the list behind the menu
+        CleanupStack::PushL(c);
+        VideoItemMenuL(*c);
+        CleanupStack::PopAndDestroy(c);
+        return;
+        }
     CDesCArrayFlat* o = new (ELeave) CDesCArrayFlat(8);
     CleanupStack::PushL(o);
     if (!aIt.IsTrack())
@@ -2436,7 +2507,7 @@ void CRealModel::AccessPointL()
             if (iState[f] == ELoadError)
                 {
                 if (f == EFeedHome) LoadHome();
-                else if (f == EFeedExplore) Busy(f, iSvc->Explore());
+                else if (f == EFeedExplore) LoadSubscriptions();
                 }
         Notify(EChgLibrary);
         }
@@ -2641,15 +2712,25 @@ void CRealModel::ThumbPump()
             if (got) iSvc->Thumbs().NoteWrite();
             if (got && iUiThumbs) iUiThumbs->FileReady(*u, path);
             else if (iUiThumbs) iUiThumbs->FileFailed(*u);
+            if (got && iHost) iHost->HostCoverReady(*u);
             }
         else iSvc->Thumbs().Fetch(*u);
         delete u;
         }
     }
 
+TInt CRealModel::CoverSrc(const TDesC8& aUrl, TDes& aFile)
+    {
+    if (!iSvc->HasThumbs() || !aUrl.Length()) return KErrNotFound;
+    if (iSvc->Thumbs().FilePath(aUrl, aFile)) return KErrNone;
+    if (aUrl.Left(4) == _L8("loc:")) FetchThumb(aUrl); else iSvc->Thumbs().Fetch(aUrl);
+    return KErrNotReady;
+    }
+
 void CRealModel::ThumbReady(const TDesC8& aUrl)
     {
     TFileName path;
+    if (iHost) iHost->HostCoverReady(aUrl);
     if (!iUiThumbs) return;
     if (iSvc->HasThumbs() && iSvc->Thumbs().FilePath(aUrl, path)) iUiThumbs->FileReady(aUrl, path);
     else iUiThumbs->FileFailed(aUrl);
@@ -2657,6 +2738,7 @@ void CRealModel::ThumbReady(const TDesC8& aUrl)
 
 void CRealModel::ThumbFailed(const TDesC8& aUrl)
     {
+    if (iHost) iHost->HostCoverReady(aUrl, ETrue);
     if (iUiThumbs) iUiThumbs->FileFailed(aUrl);
     }
 

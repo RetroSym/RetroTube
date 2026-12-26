@@ -32,6 +32,11 @@ void VChannelToPage(const VChannel& c, Page& out);
 void VPlaylistToPage(const VPlaylist& p, Page& out);
 // comments as text lines: "author · published" then the text (for a simple list view)
 void VCommentsToItems(const VComments& c, Vec<Item>& out);
+// a video's title as a file name without extension: what the card cannot store becomes a space,
+// at most 180 bytes, never half a letter; "" when nothing is left
+Str SafeFileName(const Str& title);
+// the n-th tab-separated field of a line (0 = first), "" when there are fewer
+Str TabField(const Str& line, int n);
 
 } // namespace yt
 #endif

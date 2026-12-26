@@ -1,6 +1,7 @@
 # RetroTube phone test list (Nokia 808, Belle)
 
-Version under test: see `RT_VERSION` in `symbian/app.hrh` (this list: 0.4.8).
+Version under test: see `RT_VERSION` in `symbian/app.hrh` (this list: 0.5.5; the layout notes in 2 and 2b describe the older
+screens, which `nogpu.txt` in `\Data\RetroTube\` brings back).
 Every run writes `E:\retrotube_log.txt` from its first line (`F:\` or `C:\data\` on a phone
 without an E: drive). After a test, copy that file
 to the PC (or send its last 200 lines) together with the test number and what you saw.
@@ -10,7 +11,7 @@ Mark each line: OK / FAIL (what happened) / SKIP.
 ## 0. Install
 0. 0.4.7 has a new app UID. Remove RetroTube 0.4.6 or older first (Menu > Settings > App. mgr.).
    If RetroGallery was installed before RetroTube, check it still opens; reinstall it if not.
-1. Copy `dist/RetroTube-Native-<version>.sis` to `E:\Install\` (move older RetroTube
+1. Copy `dist/RetroTube-<version>.sis` to `E:\Install\` (move older RetroTube
    installers to `E:\Install\old\`). Install it to E: (Mass memory).
    Expect: installs without a certificate error (Open4All), the new icon in the menu (a red
    rounded screen with a white play button and two small antennas), not the green RetroYTM
@@ -20,7 +21,9 @@ Mark each line: OK / FAIL (what happened) / SKIP.
    Expect: it remembers the choice on the next start (`E:\retrotube_iap.txt`).
 
 ## 1. Signed out
-1. Home. Expect: a message that search works without an account and how to sign in.
+1. Home without an account (or with an expired cookie.txt). Expect: "Popular this week" as a
+   cover flow and rows, with the chips Popular, Music, Trailers, Gaming, News, Sports, Comedy,
+   Tech. Each chip loads its own list; scrolling to the end loads more.
 2. Search "nokia 808". Expect: big cards like the Android app: a full-width 16:9 picture with
    the duration on its bottom right, then the round channel picture, a two-line title and
    "channel . views . age". Scrolling stays smooth (kinetic); note any stutter while pictures load.
@@ -30,9 +33,8 @@ Mark each line: OK / FAIL (what happened) / SKIP.
 6. Open a channel from the results. Expect: its round picture on top and its videos as cards.
 7. Open a playlist from the results. Expect: its 16:9 picture on top and its videos as rows
    with a 16:9 picture on the left.
-8. Look at the bars. Expect: the top bar shows the red logo and "RetroTube"; the bottom tabs are
-   Home, Subscriptions, You, with the open tab's icon filled; the mini player has a 16:9 picture
-   and a red progress line. Channels in the search results show as rows with a big round picture.
+8. Swipe sideways. Expect: the big headers home, subscriptions and you follow the finger; the
+   small player at the bottom has a 16:9 picture and a progress line.
 9. Scroll a long result list down and back up (100+ videos with More). Expect: pictures come
    back when you return, no blank grey cards that stay grey.
 
@@ -168,7 +170,12 @@ Mark each line: OK / FAIL (what happened) / SKIP.
 2. Play in the background (sound only): the video screen closes and the sound plays,
    also with the screen off and the app in the background. On the player screen the tabs
    are UP NEXT / DETAILS (the description) / RELATED; the menu's "Watch the video" opens it.
-3. Download video: a toast says where it goes. When done: "Saved F:\YT\<id>_360p.mp4".
+3. Download video: a sheet "Download in" asks for the resolution; Back closes it and nothing
+   is downloaded. Pick 480p: a toast says the resolution and where it goes. When done: "Saved F:\YT\<video name>.mp4"
+   (" (2)" after the name when another file already has it).
+   While it runs, You > Downloads shows it on top with its resolution, percent and a red bar
+   that grows about once per MB; others in the queue say "Waiting".
+   The cross on the row, or Cancel download in its menu, stops it and the next one starts.
    You > Downloaded videos lists it with its title; it plays with the network off.
 4. Comments: they open under the video, as in 2e.
 5. Sleep timer 15 minutes while a video plays. Expect: the video pauses after 15 minutes.

@@ -5,6 +5,7 @@
 #include <eikon.hrh>
 #include <e32keys.h>
 #include <apgtask.h>
+#include <aknappui.h>
 #include <aknquerydialog.h>
 #include <retrotube.rsg>
 #include "ui_view.h"
@@ -13,6 +14,8 @@
 #include "ui_watch.h"
 #include "ui_text.h"
 #include "ui_log.h"
+#include "gpu_host.h"
+#include "storage.h"
 #include "app.hrh"
 
 const TInt KFramePeriodUs = 16667;     // 60 Hz
@@ -98,6 +101,8 @@ void CUiView::CreateBuffersL()
 
 CUiView::~CUiView()
     {
+    delete iGpu;                             // first: it shows the pages
+    iGpu = NULL;
     iModel.SetObserver(NULL);
     iModel.SetHost(NULL);
     delete iTimer;
@@ -107,6 +112,7 @@ CUiView::~CUiView()
     delete iPlayer;
     delete iWatch;
     iStack.ResetAndDestroy();
+    iLeaving.ResetAndDestroy();
     for (TInt i = 0; i < ETabCount; i++) delete iRoots[i];
     delete iThumbs;
     delete iBack;
@@ -153,11 +159,13 @@ void CUiView::PushL(CUiPage* aPage)
     CUiPage* under = iStack.Count() > 1 ? iStack[iStack.Count() - 2] : iRoots[iTab];
     under->Deactivated();
     aPage->Activated();
+    if (GpuOn()) { iGpu->Ui()->ClosePlayer(); iGpu->Ui()->Push(aPage, ETrue); }
     ChromeChanged();
     }
 
 void CUiView::Back()
     {
+    if (GpuOn() && iGpu->Ui()->Back()) return;
     if (iPlayerOpen)
         {
         if (iPlayer->Tab() != ENowPlayer) iPlayer->SetTab(ENowPlayer);
@@ -170,6 +178,12 @@ void CUiView::Back()
         CUiPage* p = iStack[iStack.Count() - 1];
         p->Deactivated();
         iStack.Remove(iStack.Count() - 1);
+        if (GpuOn() && iLeaving.Append(p) == KErrNone)
+            {
+            TopPage()->Activated();
+            iGpu->Ui()->Pop();              // GpuGone deletes it
+            return;
+            }
         delete p;
         TopPage()->Activated();
         ChromeChanged();
@@ -184,6 +198,7 @@ void CUiView::Back()
 
 void CUiView::SetTab(TInt aTab)
     {
+    if (GpuOn()) { iGpu->Ui()->ShowPivot(aTab); PivotOn(aTab); return; }     // only without pages over it
     if (iPlayerOpen) OpenPlayer(EFalse);
     TopPage()->Deactivated();
     iStack.ResetAndDestroy();
@@ -194,6 +209,11 @@ void CUiView::SetTab(TInt aTab)
 
 void CUiView::OpenPlayer(TBool aOpen)
     {
+    if (GpuOn())
+        {
+        if (aOpen) iGpu->Ui()->ShowPlayer(); else iGpu->Ui()->ClosePlayer();
+        return;
+        }
     if (aOpen == iPlayerOpen) return;
     if (aOpen)
         {
@@ -441,7 +461,8 @@ void CUiView::HostOpenL(TInt aPageType, const CUiItem* aItem)
 
 void CUiView::HostWatch(const CUiWatchInfo* aInfo)
     {
-    iWatch->SetInfo(aInfo);
+    if (GpuOn()) iGpu->Ui()->ModelChanged(EChgWatch, -1);
+    else iWatch->SetInfo(aInfo);
     }
 
 MVideoPanel* CUiView::HostVideoPanel()
@@ -464,6 +485,11 @@ void CUiView::QueryL()
     {
     CUiPage* page = TopPage();
     if (iPlayerOpen || page->Type() != EPageSearch) return;
+    if (GpuOn())
+        {
+        iGpu->Ui()->Keyboard(KNullDesC, page->Query(), 100, ETrue);     // GpuTextDone follows
+        return;
+        }
     TBuf<128> q;
     q.Copy(page->Query().Left(128));
     CAknTextQueryDialog* dlg = CAknTextQueryDialog::NewL(q);
@@ -478,6 +504,7 @@ void CUiView::QueryL()
 
 void CUiView::Toast(const TDesC& aText)
     {
+    if (GpuOn()) { iGpu->Ui()->Toast(aText); return; }
     delete iToast;
     iToast = aText.Alloc();
     iToastUntil = UiNowUs() + 2500000;
@@ -793,6 +820,7 @@ TBool CUiView::ChromeHit(const TPoint& aPt, TUiAction& a)
 // ------------------------------------------------------------------ frames
 void CUiView::KickIdle()
     {
+    if (GpuOn()) return;
     if (iTimer && iTimer->Running()) return;      // the frame end starts it
     if (iIdle && !iIdle->IsActive()) iIdle->Start(TCallBack(IdleCb, this));
     }
@@ -800,6 +828,7 @@ void CUiView::KickIdle()
 void CUiView::Redraw()
     {
     iDirty = ETrue;
+    if (GpuOn()) return;                    // nothing of this window is in sight
     if (iIdle && iIdle->IsActive()) iIdle->Cancel();
     if (iTimer && !iTimer->Running()) iTimer->Start();
     }
@@ -841,6 +870,7 @@ void CUiView::Render()
 void CUiView::Frame()
     {
     HB_STAGE("frame");
+    if (GpuOn()) { iTimer->Stop(); return; }
     TInt64 now = UiNowUs();
     CUiScreen* s = Active();
     TBool anim = s->Animate(now);
@@ -873,7 +903,7 @@ void CUiView::Frame()
 TInt CUiView::IdleCb(TAny* aSelf)
     {
     CUiView* v = static_cast<CUiView*>(aSelf);
-    if (v->iTimer->Running()) return 0;
+    if (v->iTimer->Running() || v->GpuOn()) return 0;
     HB_STAGE("idle prerender");
     gHbIdle++;
     TInt more = v->Active()->Idle() ? 1 : 0;
@@ -958,7 +988,12 @@ void CUiView::SizeChanged()
 void CUiView::HandleResourceChange(TInt aType)
     {
     CCoeControl::HandleResourceChange(aType);
-    if (aType == KEikDynamicLayoutVariantSwitch) SetExtentToWholeScreen();
+    if (iGpu && iGpu->Turned()) return;
+    if (aType == KEikDynamicLayoutVariantSwitch) 
+        {
+        if (GpuOn()) SetRect(iAvkonAppUi->ClientRect());
+        else SetExtentToWholeScreen();
+        }
     }
 
 void CUiView::HandlePointerEventL(const TPointerEvent& aEvent)
@@ -1009,7 +1044,7 @@ TKeyResponse CUiView::OfferKeyEventL(const TKeyEvent& aKey, TEventCode aType)
         {
     case EKeyUpArrow:
     case EKeyDownArrow:
-        if (Active()->Key(aKey.iCode == EKeyUpArrow ? EStdKeyUpArrow : EStdKeyDownArrow)) return EKeyWasConsumed;
+        if (!GpuOn() && Active()->Key(aKey.iCode == EKeyUpArrow ? EStdKeyUpArrow : EStdKeyDownArrow)) return EKeyWasConsumed;
         break;
     case EKeyDevice3:
     case EKeyEnter:
@@ -1032,6 +1067,9 @@ void CUiView::ModelChanged(TInt aWhat, TInt aFeed)
     HB_STAGE("model changed");
     for (TInt i = 0; i < ETabCount; i++) iRoots[i]->ModelChanged(aWhat, aFeed);
     for (TInt i = 0; i < iStack.Count(); i++) iStack[i]->ModelChanged(aWhat, aFeed);
+    // a closed page that still slides away: its rows may just have been freed too
+    for (TInt i = 0; i < iLeaving.Count(); i++) iLeaving[i]->ModelChanged(aWhat, aFeed);
+    if (GpuOn()) { iGpu->Ui()->ModelChanged(aWhat, aFeed); return; }
     iPlayer->ModelChanged(aWhat, aFeed);
     if (aWhat & (EChgPlayer | EChgPosition)) iBottomDirty = ETrue;
     if (aWhat & EChgPlayer) iTopDirty = ETrue;
@@ -1042,6 +1080,154 @@ void CUiView::ModelChanged(TInt aWhat, TInt aFeed)
         }
     else
         Redraw();
+    }
+
+// ------------------------------------------------------------------ the screens drawn by the graphics chip
+TBool CUiView::GpuOn() const { return iGpu && iGpu->Ui(); }
+void CUiView::GpuRefresh() { if (GpuOn()) iGpu->Ui()->Refresh(); }
+
+void CUiView::StartGpu()
+    {
+    _LIT(KOff, "nogpu.txt");                // debug, in the data folder: the processor-drawn screens only
+    TFileName off(StorageDataDir());
+    off.Append(KOff);
+    TEntry e;
+    if (iFs.Entry(off, e) == KErrNone) { UiLog(_L("gpu: off (nogpu.txt)")); return; }
+    // these screens leave the phone's status bar in sight (it can be pulled down)
+    if (iAvkonAppUi->StatusPane()) iAvkonAppUi->StatusPane()->MakeVisible(ETrue);
+    SetRect(iAvkonAppUi->ClientRect());
+    TRAPD(err, iGpu = CGpuHost::NewL(*this, iModel);
+               iGpu->StartL(TRect(PositionRelativeToScreen(), Size())));
+    UiLog(_L("gpu: start %d"), err);
+    if (err != KErrNone) { delete iGpu; iGpu = NULL; NoGpu(); return; }
+    ShowGpu();
+    }
+
+void CUiView::ShowGpu()
+    {
+    iTimer->Stop();
+    iIdle->Cancel();
+    iPlayerOpen = EFalse;
+    iGpu->Ui()->Show();
+    iGpu->Ui()->ShowPivot(iTab);
+    for (TInt i = 0; i < iStack.Count(); i++) iGpu->Ui()->Push(iStack[i], EFalse);
+    }
+
+void CUiView::NoGpu()
+    {
+    if (iAvkonAppUi->StatusPane()) iAvkonAppUi->StatusPane()->MakeVisible(EFalse);
+    SetExtentToWholeScreen();
+    ChromeChanged();
+    }
+
+void CUiView::GpuRestart(TBool aAgain)
+    {
+    SheetClose(-1);
+    if (iTextWait.IsStarted()) GpuTextDone(EFalse, KNullDesC);
+    iGpu->Stop();
+    iLeaving.ResetAndDestroy();
+    if (aAgain)
+        {
+        TRAPD(err, iGpu->StartL(TRect(PositionRelativeToScreen(), Size())));
+        UiLog(_L("gpu: built again %d"), err);
+        }
+    if (GpuOn()) { ShowGpu(); return; }
+    iModel.CloseWatch();                    // the video's window has no controls of its own
+    TopPage()->Activated();
+    NoGpu();
+    }
+
+void CUiView::SetForeground(TBool aOn)
+    {
+    if (GpuOn()) iGpu->Ui()->SetForeground(aOn);
+    else if (aOn) DrawNow();
+    }
+
+void CUiView::PivotOn(TInt aI)
+    {
+    if (aI == iTab || iStack.Count()) return;
+    iRoots[iTab]->Deactivated();
+    iTab = aI;
+    iRoots[iTab]->Activated();
+    }
+
+void CUiView::GpuGone(MGpuPage* aPage)
+    {
+    for (TInt i = 0; i < iLeaving.Count(); i++)
+        if (static_cast<MGpuPage*>(iLeaving[i]) == aPage)
+            {
+            CUiPage* p = iLeaving[i];
+            iLeaving.Remove(i);
+            delete p;
+            return;
+            }
+    }
+
+void CUiView::GpuDo(TInt aWhat, TInt aArg)
+    {
+    TUiAction a;
+    a.iArg = aArg;
+    switch (aWhat)
+        {
+        case EGpuSearch: a.iType = EActSearch; break;
+        case EGpuAppMenu: a.iType = EActAppMenu; break;
+        case EGpuWatchBtn: a.iType = EActWatchBtn; break;
+        case EGpuWatchOpen: a.iType = EActWatchOpen; break;
+        default: a.iType = EActBack; break;
+        }
+    DoAction(a);
+    }
+
+void CUiView::HostCoverReady(const TDesC8& aUrl, TBool aGone) { if (GpuOn()) iGpu->Ui()->CoverReady(aUrl, aGone); }
+void CUiView::HostPointer(const TPointerEvent& aEvent) { if (GpuOn()) iGpu->Ui()->Pointer(aEvent); }
+void CUiView::HostShowWatch() { if (GpuOn()) iGpu->Ui()->ShowPlayer(); }
+void CUiView::HostVolume() { if (GpuOn()) iGpu->Ui()->VolumeChanged(); }
+
+// a menu that slides up; comes back when a row was picked (the frame clock runs meanwhile)
+TInt CUiView::HostChoose(const TDesC& aTitle, const MDesCArray& aRows)
+    {
+    if (!GpuOn() || iSheetWait.IsStarted() || aRows.MdcaCount() <= 0) return KErrNotSupported;
+    iSheetRow = -1;
+    iGpu->Ui()->Sheet(aTitle, aRows);
+    iSheetWait.Start();
+    if (GpuOn()) iGpu->Ui()->SheetGone();
+    return iSheetRow;
+    }
+
+void CUiView::SheetClose(TInt aRow)
+    {
+    if (!iSheetWait.IsStarted()) return;
+    iSheetRow = aRow;
+    iSheetWait.AsyncStop();
+    }
+
+// a line of text from the screens' own keyboard
+TInt CUiView::HostText(const TDesC& aPrompt, TDes& aText)
+    {
+    if (!GpuOn() || iTextWait.IsStarted() || iSheetWait.IsStarted()) return KErrNotSupported;
+    iTextTo = &aText;
+    iTextOk = EFalse;
+    iGpu->Ui()->Keyboard(aPrompt, aText, Min(128, aText.MaxLength()), EFalse);
+    iTextWait.Start();
+    iTextTo = NULL;
+    return iTextOk;
+    }
+
+void CUiView::GpuTextDone(TBool aOk, const TDesC& aText)
+    {
+    if (iTextWait.IsStarted())
+        {
+        iTextOk = aOk;
+        if (aOk && iTextTo) iTextTo->Copy(aText.Left(iTextTo->MaxLength()));
+        iTextWait.AsyncStop();
+        return;
+        }
+    CUiPage* p = TopPage();
+    if (!aOk || p->Type() != EPageSearch) return;
+    TBuf<128> q(aText);
+    q.Trim();
+    TRAPD(err, p->SetQueryL(q));
+    if (err != KErrNone) UiLog(_L("search failed %d"), err);
     }
 
 void CUiView::ThumbReady(const TDesC8& aUrl)

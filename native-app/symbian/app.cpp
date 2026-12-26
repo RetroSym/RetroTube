@@ -80,6 +80,7 @@ void CYtmAppUi::ConstructPartsL()
     UiLog(_L("boot: add view to stack"));
     AddToStackL(iView);
     if (fake) iView->ShowBenchL();
+    else iView->StartGpu();
     iFg = ETrue;
     iHb = CPeriodic::NewL(CActive::EPriorityStandard);
     iHb->Start(1000000, 1000000, TCallBack(HeartbeatCb, this));
@@ -148,7 +149,7 @@ void CYtmAppUi::HandleForegroundEventL(TBool aForeground)
     iFg = aForeground;
     // music keeps playing in the background / with the screen off: only drawing pauses
     if (iReal) iReal->SetForeground(aForeground);
-    if (aForeground && iView) iView->DrawNow();
+    if (iView) iView->SetForeground(aForeground);
     }
 
 LOCAL_C CApaApplication* NewApplication() { return new CYtmApplication; }

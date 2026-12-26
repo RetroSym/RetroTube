@@ -77,7 +77,12 @@ public:
     void More(TInt aFeed);
     TBool MoreBusy(TInt aFeed);
     TInt DownloadMark(const CUiItem& aItem);
+    TInt DownloadProgress(const CUiItem& aItem, TDes& aText);
     void Bulk(TInt aOp, const RPointerArray<CUiItem>& aItems);
+    TInt CoverSrc(const TDesC8& aUrl, TDes& aFile);
+    void Watching(TGpuWatch& aOut);
+    void PlaceVideo(const TRect& aRect, TInt aTurn);
+    void CloseWatch();
 
     // ---- MUiThumbSource
     void FetchThumb(const TDesC8& aUrl);
@@ -139,19 +144,28 @@ private:
     void VideoWindowEnded();
     void VideoSeek(TInt aMs);
     void VideoPosition(TInt aMs);
+    void VideoChanged();
+    void VideoPointer(const TPointerEvent& aEvent);
     // video (real_model_video.cpp)
     void PlayVideoL(const RPointerArray<CUiItem>& aItems, TInt aIndex);
     void WatchL(const CUiItem& aItem, TInt aStartMs);
     void WatchOneL(const CUiItem& aItem, TInt aStartMs);
     void LeaveVideo();
+    // the screens drawn by the graphics chip show the video, only its picture is a window
+    TBool Bare() const { return iVideo && iVideo->Shown() && iVideo->Bare(); }
+    void VideoSay(const TDesC& aText);      // a short note while a video shows
+    void VideoCommandL(TInt aCmd, TInt aArg);
     void VideoItemMenuL(const CUiItem& aItem);
     void VideoMenuL();
     void QualityMenuL();
+    TInt PickHeightL(const TDesC& aTitle, TBool aKnown, TBool aMark);   // -1: closed
     void ListenL(const CUiItem& aItem);
     void DownloadVideo(const CUiItem& aItem);
     void DlProgress(TInt aStage, TInt aPermille);
     void DlDone(TInt aErr, const TDesC& aPath, const TDesC& aMsg);
     void StartNextDownload();
+    void CancelDownload(const CUiItem& aItem);
+    TBool Downloading(const CUiItem& aItem) const;
     void OpenCommentsL(const CUiItem& aItem);
     void RateVideo(const CUiItem& aItem, TInt aRating);
     void SetVideoNextL(const yt::Vec<yt::Item>& aItems);
@@ -167,8 +181,10 @@ private:
     void SubscribeDone(TBool aOk);
     void VideoSleepTick();
     TBool VideoSaved(const CUiItem& aItem);
-    void VideosListL();
-    void NoteDownloadL(const CUiItem& aItem);
+    void VideosListL(TBool aReplace = EFalse);
+    void VideosListChanged();
+    void NoteDownloadL(const CUiItem& aItem, const TDesC& aPath, TInt aHeight);
+    TInt NameDownload(const CUiItem& aItem, TDes& aPath);
 
     // glue
     CUiItem* ItemL(const yt::Item& aItem, const yt::Str* aThumb = NULL);
@@ -183,6 +199,10 @@ private:
     void SyncPlayer(TBool aForce);
     void ReloadRoots();
     void LoadHome();
+    void LoadSubscriptions();
+    TBool iCookieBad;               // YouTube did not accept the cookie
+    void LoadPopular();             // home without an account
+    TBool iPopular;
     void ThumbPump();
     static TInt ThumbCb(TAny* aSelf);
     static TInt DeferCb(TAny* aSelf);
@@ -304,6 +324,8 @@ private:
     CUiWatchInfo* iWatchInfo;       // what the list under the video shows (the view reads it)
     RPointerArray<CUiItem> iVideoNext;   // up next (the list it came from, or its related videos)
     RPointerArray<CUiItem> iDlQueue;     // downloads waiting
+    TInt iDlPermille;                    // of the first one
+    RArray<TInt> iDlHeights;             // the resolution chosen for each of them
     TInt iVideoResumeMs;            // position to start at once the file is ready
     TBool iVideoWasPlayingAudio;
     TBool iVideoNextList;           // iVideoNext is the rest of a list (else related videos)

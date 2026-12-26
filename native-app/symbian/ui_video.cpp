@@ -81,7 +81,7 @@ void CVideoScreen::ConstructL()
 CVideoScreen::~CVideoScreen()
 {
     if (iPanel) iPanel->PanelAttach(NULL);
-    if (iShown) iEikonEnv->EikAppUi()->RemoveFromStack(this);
+    if (iShown && !iBare) iEikonEnv->EikAppUi()->RemoveFromStack(this);
     CloseVideo();
     delete iTick;
     delete iCtl;
@@ -116,6 +116,34 @@ void CVideoScreen::ShowL(const TDesC& aTitle, const TDesC& aSub)
     DrawDeferred();
 }
 
+void CVideoScreen::ShowBareL()
+{
+    iMsg.Zero();
+    iPermille = -1;
+    iPosMs = iDurMs = iBaseMs = iTotalMs = 0;
+    iLastWin = ETrue;
+    iStream = EFalse;
+    iState = EFetching;
+    iBars = EFalse;
+    iShown = iBare = ETrue;                 // the keys stay with the app
+    MakeVisible(EFalse);                    // until PlaceBare gives it a place
+    Window().SetOrdinalPosition(1);
+    if (!iTick->IsActive()) iTick->Start(KTickUs, KTickUs, TCallBack(TickCb, this));
+    LogLine("video: bare picture");
+}
+
+void CVideoScreen::PlaceBare(const TRect& aRect, TInt aTurn)
+{
+    if (!iShown || !iBare) return;
+    if (aRect.IsEmpty()) { MakeVisible(EFalse); return; }
+    iTurn = aTurn;
+    SetRect(aRect);
+    Window().SetOrdinalPosition(1);
+    PlaceVideo();                           // a move alone gives no SizeChanged
+    MakeVisible(ETrue);
+    DrawDeferred();
+}
+
 void CVideoScreen::Hide()
 {
     if (!iShown) return;
@@ -124,8 +152,9 @@ void CVideoScreen::Hide()
     iTick->Cancel();
     if (iLandscape) SetLandscape(EFalse);
     MakeVisible(EFalse);
-    iEikonEnv->EikAppUi()->RemoveFromStack(this);
-    iShown = EFalse;
+    if (!iBare) iEikonEnv->EikAppUi()->RemoveFromStack(this);
+    iShown = iBare = EFalse;
+    iTurn = 0;
     if (iPanel) iPanel->PanelAttach(NULL);
     LogLine("video: screen hidden");
 }
@@ -135,7 +164,7 @@ void CVideoScreen::SetProgress(const TDesC& aText, TInt aPermille)
     iMsg.Copy(aText.Left(iMsg.MaxLength()));
     iPermille = aPermille;
     if (iState < EOpening || iState == EFailed) iState = EFetching;
-    DrawDeferred();
+    Changed();
 }
 
 void CVideoScreen::SetMessage(const TDesC& aText)
@@ -143,7 +172,8 @@ void CVideoScreen::SetMessage(const TDesC& aText)
     iMsg.Copy(aText.Left(iMsg.MaxLength()));
     iPermille = -1;
     iMsgTicks = KMsgTicks;          // with a video it shows in the control row for a few seconds
-    DrawDeferred();
+    if (iBare && iState < EReady) iState = EFailed;     // it will not come
+    Changed();
 }
 
 void CVideoScreen::SetLandscape(TBool aOn)
@@ -176,7 +206,7 @@ void CVideoScreen::ShowLoading()
     iState = EFetching;
     iMsg.Copy(_L("Loading"));
     iPermille = -1;
-    DrawDeferred();
+    Changed();
 }
 
 void CVideoScreen::OpenL(const TDesC& aPath, TInt aStartMs)
@@ -195,7 +225,7 @@ void CVideoScreen::OpenL(const TDesC& aPath, TInt aStartMs)
     iState = EOpening;
     LogLine("video: open");
     iVp->OpenFileL(aPath);
-    DrawDeferred();
+    Changed();
 }
 
 void CVideoScreen::CloseVideo()
@@ -245,7 +275,7 @@ void CVideoScreen::MvpuoPlayComplete(TInt aError)
     iState = EEnded;
     iPosMs = iDurMs;
     ShowBars(ETrue);
-    DrawDeferred();
+    Changed();
     iObs.VideoEnded();
 }
 
@@ -262,7 +292,7 @@ void CVideoScreen::Fail(TInt aErr, const TDesC& aText)
     iMsg.Copy(aText.Left(iMsg.MaxLength() - 12));
     iMsg.AppendFormat(_L(" (%d)"), aErr);
     ShowBars(ETrue);
-    DrawDeferred();
+    Changed();
     iObs.VideoError(aErr);
 }
 
@@ -272,7 +302,7 @@ void CVideoScreen::Pause()
     TRAPD(err, iVp->PauseL());
     if (err == KErrNone) iState = EPaused;
     ShowBars(ETrue);
-    DrawDeferred();
+    Changed();
 }
 
 void CVideoScreen::Resume()
@@ -291,7 +321,7 @@ void CVideoScreen::Resume()
     iVp->Play();
     iState = EPlaying;
     iBarsTicks = KBarsTicks;
-    DrawDeferred();
+    Changed();
     iObs.VideoStarted();
 }
 
@@ -313,6 +343,7 @@ void CVideoScreen::VolumeKey(TInt aDir)
 {
     SetVolumeStep(iVolStep + aDir);
     iObs.VideoVolume(iVolStep);
+    if (iBare) return;              // the screen over it shows a slider
     TBuf<24> t;
     t.Format(_L("Volume %d"), iVolStep);
     iMsg.Copy(t);
@@ -344,7 +375,7 @@ void CVideoScreen::SizeChanged()
 void CVideoScreen::HandleResourceChange(TInt aType)
 {
     CCoeControl::HandleResourceChange(aType);
-    if (aType == KEikDynamicLayoutVariantSwitch) SetExtentToWholeScreen();
+    if (aType == KEikDynamicLayoutVariantSwitch && !iBare) SetExtentToWholeScreen();
 }
 
 void CVideoScreen::Layout()
@@ -354,7 +385,10 @@ void CVideoScreen::Layout()
     if (w <= 0 || h <= 0) return;
     TInt bw = 48;
     for (TInt i = 0; i < EBtnCount; i++) iBtn[i] = TRect();
-    if (!iLandscape || w < h) {
+    if (iBare) {
+        iVideoArea = TRect(0, 0, w, h);
+        iTopBar = iBottomBar = iSeek = iPanelRect = TRect();
+    } else if (!iLandscape || w < h) {
         // portrait: the 16:9 picture on top, never covered. Under it, with room to breathe:
         // the red seek line with the time under its left end and the quality under its right,
         // then the buttons: close on the left, back 10 s / play / next in the middle, full
@@ -397,8 +431,9 @@ void CVideoScreen::Layout()
     iVideoRect = iVideoArea;
     if (iFrame.iWidth > 0 && iFrame.iHeight > 0) {
         TInt aw = iVideoArea.Width(), ah = iVideoArea.Height();
-        TInt fw = aw, fh = aw * iFrame.iHeight / iFrame.iWidth;
-        if (fh > ah) { fh = ah; fw = ah * iFrame.iWidth / iFrame.iHeight; }
+        TInt pw = iTurn ? iFrame.iHeight : iFrame.iWidth, ph = iTurn ? iFrame.iWidth : iFrame.iHeight;
+        TInt fw = aw, fh = aw * ph / pw;
+        if (fh > ah) { fh = ah; fw = ah * pw / ph; }
         TPoint tl(iVideoArea.iTl.iX + (aw - fw) / 2, iVideoArea.iTl.iY + (ah - fh) / 2);
         iVideoRect = TRect(tl, TSize(fw, fh));
     }
@@ -418,11 +453,24 @@ void CVideoScreen::PlaceVideo()
         band.Move(off);
         clip.Intersection(band);
     }
+    if (iTurn) {
+        // the 808 turns the place too, not only the picture: a point x,y goes to H-y,x (the other way
+        // round: y,W-x), so this is where the box has to be for a picture in the middle of the screen
+        TInt w = Size().iWidth, h = Size().iHeight;
+        win = TRect(iTurn == 1 ? TPoint(0, (h - w) / 2) : TPoint(w - h, (w - h) / 2), TSize(h, h));
+        win.Move(off);
+        clip = win;
+    }
     CCoeEnv* env = CCoeEnv::Static();
     TRAPD(err, iVp->SetDisplayWindowL(env->WsSession(), *env->ScreenDevice(), Window(), win, clip));
+    if (iBare) {
+        TRAPD(e3, iVp->SetRotationL(iTurn == 1 ? EVideoRotationClockwise90 : (iTurn == 2 ? EVideoRotationClockwise270 : EVideoRotationNone)));
+        if (e3 != KErrNone) LogF("video: rotation %d: %d", iTurn, e3);
+    }
     if (iFrame.iWidth > 0 && iFrame.iHeight > 0) {
-        TReal32 sx = 100.0f * iVideoRect.Width() / iFrame.iWidth;
-        TReal32 sy = 100.0f * iVideoRect.Height() / iFrame.iHeight;
+        // turned, the first factor goes along the screen's height and the second along its width
+        TReal32 sx = 100.0f * (iTurn ? iVideoRect.Height() : iVideoRect.Width()) / (iTurn ? iFrame.iHeight : iFrame.iWidth);
+        TReal32 sy = 100.0f * (iTurn ? iVideoRect.Width() : iVideoRect.Height()) / (iTurn ? iFrame.iWidth : iFrame.iHeight);
         TRAPD(e2, iVp->SetScaleFactorL(sx, sy, ETrue));
         if (e2 != KErrNone) LogF("video: scale %d", e2);
     }
@@ -431,6 +479,7 @@ void CVideoScreen::PlaceVideo()
 
 void CVideoScreen::ShowBars(TBool aOn)
 {
+    if (iBare) return;
     iBarsTicks = KBarsTicks;
     if (!iLandscape) aOn = ETrue;                   // portrait: the row sits under the picture
     if (aOn == iBars) return;
@@ -456,13 +505,13 @@ void CVideoScreen::Tick()
     // a short message ("Volume 6", "+ 10 seconds") goes after a few seconds
     if (iMsgTicks > 0 && --iMsgTicks == 0 && iState >= EReady && iState != EFailed) {
         iMsg.Zero();
-        DrawDeferred();
+        Changed();
     }
     // full screen: the controls go again after a few seconds of play with no touch
     if (iLandscape && iBars && iState == EPlaying && !iSeeking && iDown == EBtnNone
         && iBarsTicks > 0 && --iBarsTicks == 0)
         ShowBars(EFalse);
-    if (iState == EPlaying || iSeeking) DrawDeferred();
+    if (iState == EPlaying || iSeeking) Changed();
 }
 
 // ------------------------------------------------------------------ touch and keys
@@ -531,6 +580,12 @@ void CVideoScreen::Tap(const TPoint& aPt)
 
 void CVideoScreen::HandlePointerEventL(const TPointerEvent& aEvent)
 {
+    if (iBare) {
+        TPointerEvent e(aEvent);
+        e.iPosition += PositionRelativeToScreen();
+        iObs.VideoPointer(e);
+        return;
+    }
     TPoint pt = aEvent.iPosition;
     switch (aEvent.iType) {
     case TPointerEvent::EButton1Down:
@@ -794,7 +849,8 @@ void CVideoScreen::Draw(const TRect& aRect) const
     CWindowGc& gc = SystemGc();
     TRect all(Rect());
     TBool video = iVp && iState >= EReady && iState != EFailed;
-    TBool bars = iBars || !video;
+    if (iBare && !video) { gc.SetBrushStyle(CGraphicsContext::ESolidBrush); gc.SetBrushColor(KBg); gc.Clear(); return; }
+    TBool bars = !iBare && (iBars || !video);
     gc.SetPenStyle(CGraphicsContext::ENullPen);
     gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
     // the list under the video (portrait), painted by the UI
@@ -820,6 +876,7 @@ void CVideoScreen::Draw(const TRect& aRect) const
         gc.DrawRect(TRect(area.iTl.iX, v.iTl.iY, v.iTl.iX, v.iBr.iY));
         gc.DrawRect(TRect(v.iBr.iX, v.iTl.iY, area.iBr.iX, v.iBr.iY));
     }
+    if (iBare) return;
     const CFont* big = iEikonEnv->LegendFont();
     const CFont* small = iEikonEnv->AnnotationFont();
     // before the video exists (or an error): the message and the progress in the middle

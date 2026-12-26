@@ -204,10 +204,19 @@ TInt CService::Home(const TDesC8& aChip)
     return Submit(j);
 }
 
-TInt CService::HomeMore(const yt::Str& aCont)
+// YouTube's own home is empty without an account and its Trending page is gone (2025)
+TInt CService::HomePopular(const TDesC8& aQuery)
+{
+    NEWJOB(EReqHome);
+    j->iB = tc::Str8(aQuery);
+    return Submit(j);
+}
+
+TInt CService::HomeMore(const yt::Str& aCont, TBool aPopular)
 {
     NEWJOB(EReqHomeMore);
     j->iA = aCont;
+    if (aPopular) j->iB = "p";
     return Submit(j);
 }
 
@@ -381,8 +390,8 @@ void CService::SendJob(TJob* j)
     m.version = yt::Str();
     j->iLeft = 1;
     switch (j->iKind) {
-    case EReqHome: SendPart(j, yt::VHomeRequest(s), 0); break;
-    case EReqHomeMore: SendPart(j, yt::VMoreRequest(s, "browse", j->iA), 0); break;
+    case EReqHome: SendPart(j, j->iB.empty() ? yt::VHomeRequest(s) : yt::VSearchRequest(s, j->iB, "popular"), 0); break;
+    case EReqHomeMore: SendPart(j, yt::VMoreRequest(s, j->iB.empty() ? "browse" : "search", j->iA), 0); break;
     case EReqExplore: SendPart(j, yt::VSubscriptionsRequest(s), 0); break;
     case EReqSearch: SendPart(j, yt::VSearchRequest(s, j->iA, j->iB), 0); break;
     case EReqSearchMore: SendPart(j, yt::VMoreRequest(s, "search", j->iA), 0); break;
@@ -450,12 +459,13 @@ void CService::Deliver(TJob* j, TInt /*aPart*/, const yt::Str& aBody)
     case EReqHome: case EReqHomeMore: {
         yt::VFeed f;
         TBool more = j->iKind == EReqHomeMore;
+        const char* name = j->iB.empty() ? "Recommended" : "Popular this week";
         TBool ok = yt::ParseVFeed(aBody, f);
         Drop(j);
         if (!ok) { iObs.ServiceError(req, more ? EReqHomeMore : EReqHome, _L("Unreadable answer")); return; }
         yt::Home h;
         yt::Shelf sh;
-        yt::VFeedToShelf(f, more ? yt::Str() : yt::Str("Recommended"), sh);
+        yt::VFeedToShelf(f, more ? yt::Str() : yt::Str(name), sh);
         h.cont = f.cont;
         if (sh.items.size()) h.shelves.push_back(sh);
         iObs.HomeReady(req, h, more);
