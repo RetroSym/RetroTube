@@ -36,7 +36,7 @@ when YouTube changes.
 
 ## Version history
 
-Current version: 0.5.12, tried as a pre-release first. 0.5.11 was tested on a Nokia 808 on 2026-12-27.
+Current version: 0.5.12, tested on a Nokia 808 on 2026-12-27.
 
 - 0.5.12: the screen stays bright while a video plays or
   loads. Paused or in the background, the phone's own light timeout counts again.
