@@ -49,7 +49,7 @@ public:
     enum { EIdle = 0, EWaiting, EReady, EFailed };
     HBufC8* iId;
     TInt iState;
-    GLuint iTex, iSmall;                    // the picture; the same at the size of a row
+    GLuint iTex, iSmall;                    // the picture; the same at the size of a row (GpuLowMem: one for both)
     TBool iSquare;                          // a channel's picture; else 16:9
     TUint32 iTint;
     TReal32 iFade;                          // 0..1 since it arrived
@@ -75,7 +75,8 @@ private:
     void Done(TInt aErr);
     void DecodeL(RFs& aFs);
     CCover* Find(const TDesC8& aId);
-    enum { KKeep = 48, KSmallW = 146, KSmallH = 82, KSmallSq = 84 };
+    // 48 took 5 MB more, and then a 360p video did not prepare (-12017)
+    enum { KKeep = 20, KKeepLow = 14, KSmallW = 146, KSmallH = 82, KSmallSq = 84 };
     MGpuHost& iHost;
     MGpuKick& iKick;
     CGpuWorker* iWorker;
@@ -141,6 +142,7 @@ private:
     TInt iUsed;
     GLuint iTex;
     TInt iPenX, iPenY, iRowH;
+    TInt iAtlasH;                           // KAtlas wide; half as high when graphics memory is short
     TInt iGen;
     TInt iWarm;                             // letters drawn ahead of need so far
     TGlVtx iVtx[KVtx];

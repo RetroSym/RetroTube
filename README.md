@@ -36,8 +36,13 @@ when YouTube changes.
 
 ## Version history
 
-Current version: 0.5.5, tested on a Nokia 808 on 2026-12-26.
+Current version: 0.5.10, tested on a Nokia 808 on 2026-12-27.
 
+- 0.5.10: videos that stopped with "The phone cannot play this video (-12017)". The phone was short
+  of graphics memory, which the video decoder shares with the app's own screens. RetroTube now keeps
+  fewer pictures there, 360p no longer picks an 854-pixel stream for wide films, and if the error
+  still comes it goes on in the next lower quality. Phones with less than 64 MB of graphics memory
+  get smaller pictures (not tested on such a phone yet). The log has `gpu mem` lines.
 - 0.5.5: a downloaded file is named after the video (0.5.4 tried this, but the rename failed on the phone).
 - 0.5.3: a cross, or Cancel download in the menu, stops a download. Subscriptions says how to
   sign in when there is no valid cookie. A saved video shows its real resolution, also odd

@@ -1,6 +1,7 @@
 // real_model_video: CRealModel's video side (watch, up next, quality, listen, download,
 // comments, like / dislike, sleep timer). See real_model.h, vfetch.h, ui_video.h.
 #include <badesca.h>
+#include <mmf/common/mmferrors.h>
 #include "real_model.h"
 #include "vconv.h"
 #include "ui_page.h"
@@ -9,6 +10,7 @@
 #include "id3.h"
 #include "ui_engine.h"
 #include "gpu_if.h"
+#include "gl2d.h"
 
 static const TInt KQualityCap = 720;
 static const TInt EKeyVideosList = KKeyVideosList;  // list key of the downloaded videos page (real_model.h)        // the quality picker offers up to this
@@ -62,6 +64,9 @@ void CRealModel::WatchOneL(const CUiItem& aItem, TInt aStartMs)
 void CRealModel::WatchL(const CUiItem& aItem, TInt aStartMs)
 {
     CUiItem* it = aItem.CloneL();
+    // with little graphics memory the next video would fail the same way: keep the size that worked
+    if (iVideoItem && *iVideoItem->iId != *it->iId && !GpuLowMem()) iLowerHeight = 0;
+    TInt height = iLowerHeight ? iLowerHeight : iSvc->Settings().iVideoHeight;
     delete iVideoItem;
     iVideoItem = it;
     iVideoResumeMs = aStartMs;
@@ -80,11 +85,11 @@ void CRealModel::WatchL(const CUiItem& aItem, TInt aStartMs)
     if (iHost && iHost->HostGpu()) iVideo->ShowBareL();
     else iVideo->ShowL(*it->iTitle, it->iSub->Length() ? *it->iSub : *it->iArtist);
     TBuf<16> q;
-    q.Format(_L("%dp"), iSvc->Settings().iVideoHeight);
+    q.Format(_L("%dp"), height);
     iVideo->SetQualityLabel(q);
     iVideo->SetProgress(_L("Getting the video"), 0);
     if (iWatch->Busy()) iWatch->Cancel();
-    TInt err = iWatch->Start(*it->iId, iSvc->Settings().iVideoHeight, EFalse, aStartMs);
+    TInt err = iWatch->Start(*it->iId, height, EFalse, aStartMs);
     LogF("watch: start %d", err);
     if (err != KErrNone) {
         TBuf<64> m;
@@ -273,7 +278,20 @@ void CRealModel::VideoVolume(TInt aStep)
     iPlayer->SetVolume(aStep);              // tells the screens too
 }
 
-void CRealModel::VideoError(TInt aErr) { LogF("video: error %d", aErr); }
+void CRealModel::VideoError(TInt aErr)
+{
+    LogF("video: error %d", aErr);
+    // only the sound could be prepared: too little graphics memory for this size. The next smaller
+    // one from the same place (a file on the card has no other sizes: Qualities is empty)
+    if (aErr != KErrMMPartialPlayback || !iVideoItem) return;
+    const RArray<TInt>& qs = iWatch->Qualities();
+    TInt h = 0;
+    for (TInt i = 0; i < qs.Count(); i++) if (qs[i] < iWatch->Height()) h = Max(h, qs[i]);
+    if (!h) return;
+    LogF("video: again at %dp", h);
+    iLowerHeight = h;
+    TRAP_IGNORE(WatchL(*iVideoItem, iVideo->PositionMs()));
+}
 
 void CRealModel::VideoEnded()
 {
@@ -381,6 +399,7 @@ void CRealModel::QualityMenuL()
     if (h > 0) {
         CSettings& st = iSvc->Settings();
         st.iVideoHeight = h;
+        iLowerHeight = 0;
         st.Save();
         LogF("quality: %dp", h);
         if (iVideoItem && iVideo && iVideo->Shown()) {

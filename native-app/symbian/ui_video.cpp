@@ -5,6 +5,7 @@
 #include <gdi.h>
 #include <akndef.h>
 #include "ui_video.h"
+#include "gl2d.h"
 #include "ui_gfx.h"
 #include "log.h"
 
@@ -213,7 +214,7 @@ void CVideoScreen::OpenL(const TDesC& aPath, TInt aStartMs)
 {
     CloseVideo();
     iPath = aPath;
-    iStartMs = aStartMs;
+    iStartMs = iPosMs = aStartMs;
     iFrame = TSize(0, 0);
     iMsg.Zero();
     iPermille = -1;
@@ -224,6 +225,7 @@ void CVideoScreen::OpenL(const TDesC& aPath, TInt aStartMs)
                                     iVideoArea);
     iState = EOpening;
     LogLine("video: open");
+    GpuMemLog();
     iVp->OpenFileL(aPath);
     Changed();
 }
@@ -248,6 +250,7 @@ void CVideoScreen::MvpuoOpenComplete(TInt aError)
 void CVideoScreen::MvpuoPrepareComplete(TInt aError)
 {
     LogF("video: prepared %d", aError);
+    GpuMemLog();
     if (aError != KErrNone) { Fail(aError, _L("The phone cannot play this video")); return; }
     TRAP_IGNORE(iVp->VideoFrameSizeL(iFrame));
     TRAP_IGNORE(iDurMs = (TInt)(iVp->DurationL().Int64() / 1000));

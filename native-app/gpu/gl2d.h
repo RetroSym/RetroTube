@@ -64,4 +64,6 @@ private:
     TReal32 iDx;
     GLfloat iPosBuf[KMaxVtx * 4];
     };
+TBool GpuLowMem();      // little graphics memory: keep fewer and smaller pictures (known once CGl2d is made)
+void GpuMemLog();       // to the log: how much graphics memory is used, and by whom
 #endif

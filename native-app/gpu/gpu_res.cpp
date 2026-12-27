@@ -83,8 +83,8 @@ void CGpuWorker::LoopL()
 // ------------------------------------------------------------------ covers
 void CCover::Drop()
     {
+    if (iSmall && iSmall != iTex) glDeleteTextures(1, &iSmall);
     if (iTex) glDeleteTextures(1, &iTex);
-    if (iSmall) glDeleteTextures(1, &iSmall);
     iTex = iSmall = 0;
     }
 
@@ -145,7 +145,7 @@ void CCovers::Pump(TInt64 aNow)
     for (TInt i = 0; i < iAll.Count(); i++) if (iAll[i]->iState == CCover::EWaiting && iAll[i]->iUse > iFrame0) iWaiting = ETrue;
     iFrame0 = iClock;
     if (iWorker->IsActive()) return;
-    if (iAll.Count() > KKeep)
+    if (iAll.Count() > (GpuLowMem() ? KKeepLow : KKeep))
         {
         // the one not used for longest; never one that was wanted in this frame
         TInt old = 0;
@@ -241,7 +241,7 @@ void CCovers::DecodeL(RFs& aFs)
     TInt pw = Min(s.iWidth, iSquare ? s.iHeight : s.iHeight * 16 / 9), ph = iSquare ? pw : pw * 9 / 16;
     TRect part(TPoint((s.iWidth - pw) / 2, (s.iHeight - ph) / 2), TSize(pw, ph));
     // small enough that the copy to the GPU takes a few ms whatever came in
-    iSize.iWidth = Min(pw, iSquare ? 160 : 352);
+    iSize.iWidth = Min(pw, iSquare ? 160 : GpuLowMem() ? 256 : 352);
     iSize.iHeight = iSquare ? iSize.iWidth : iSize.iWidth * 9 / 16;
     TUint16* cut = (TUint16*)User::AllocL(iSize.iWidth * iSize.iHeight * 2);
     Shrink(iBits, s.iWidth, part, cut, iSize.iWidth, iSize.iHeight);
@@ -271,7 +271,7 @@ void CCovers::Done(TInt aErr)
         else
             {
             c->iTex = CGl2d::Texture565(iBits, iSize.iWidth, iSize.iHeight);
-            c->iSmall = CGl2d::Texture565(iSmall, iSquare ? KSmallSq : KSmallW, iSquare ? KSmallSq : KSmallH);
+            c->iSmall = GpuLowMem() ? c->iTex : CGl2d::Texture565(iSmall, iSquare ? KSmallSq : KSmallW, iSquare ? KSmallSq : KSmallH);
             c->iSquare = iSquare;
             c->iTint = iTint;
             c->iFade = 0;
@@ -300,8 +300,9 @@ CGpuText* CGpuText::NewL(MGpuHost& aHost, MGpuKick& aKick, CGl2d& aGl)
     {
     CGpuText* s = new (ELeave) CGpuText(aHost, aKick, aGl);
     CleanupStack::PushL(s);
-    TUint8* blank = (TUint8*)User::AllocZL(KAtlas * KAtlas * 2);
-    s->iTex = CGl2d::Texture(GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, blank, KAtlas, KAtlas);
+    s->iAtlasH = GpuLowMem() ? KAtlas / 2 : KAtlas;
+    TUint8* blank = (TUint8*)User::AllocZL(KAtlas * s->iAtlasH * 2);
+    s->iTex = CGl2d::Texture(GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, blank, KAtlas, s->iAtlasH);
     User::Free(blank);
     s->iFirst = ETrue;
     s->iWorker = CGpuWorker::NewL(*s, _L("RtText"));
@@ -492,7 +493,7 @@ TBool CGpuText::Put(TUint32 aKey, const TUint8* aBits, TInt aW, TInt aH, TInt aA
     TGlyph* g = Slot(aKey);
     if (g && g->iState == 2) return ETrue;
     if (iPenX + aW > KAtlas) { iPenX = 0; iPenY += iRowH + 1; iRowH = 0; }
-    if (!g || iPenY + aH > KAtlas || iUsed > KSlots * 3 / 4) { Clear(); g = Slot(aKey); }
+    if (!g || iPenY + aH > iAtlasH || iUsed > KSlots * 3 / 4) { Clear(); g = Slot(aKey); }
     TUint8* la = (TUint8*)User::Alloc(aW * aH * 2);
     if (!la) return EFalse;
     for (TInt i = 0; i < aW * aH; i++) la[i * 2] = la[i * 2 + 1] = aBits[i];
@@ -607,7 +608,7 @@ void CGpuText::Add(const TGlyph& g, TReal32 aX, TReal32 aY, TReal32 aW, TReal32 
         TGlVtx& v = iVtx[iVn++];
         v.x = aX + KRx[i] * aW; v.y = aY + KBy[i] * aH; v.w = 1;
         v.u = (g.iX + KRx[i] * aShow) / KAtlas;
-        v.v = (TReal32)(g.iY + KBy[i] * g.iH) / KAtlas;
+        v.v = (TReal32)(g.iY + KBy[i] * g.iH) / iAtlasH;
         v.r = c[0]; v.g = c[1]; v.b = c[2]; v.a = c[3];
         }
     }

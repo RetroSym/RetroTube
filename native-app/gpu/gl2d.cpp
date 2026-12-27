@@ -1,6 +1,7 @@
 // gl2d: see gl2d.h
 #include "gl2d.h"
 #include "gpu_log.h"
+#include "ui_log.h"
 
 static const char KVs[] =
     "attribute vec4 a_pos; attribute vec2 a_uv; attribute vec4 a_col;"
@@ -20,6 +21,34 @@ static const char KFs[] =
     "  c = c * c * (3.0 - 2.0 * c);"
     "  gl_FragColor = texture2D(u_tex, v_uv * u_crop.xy + u_crop.zw) * v_col * c;"
     "}";
+
+static TBool gLowMem = EFalse;
+TBool GpuLowMem() { return gLowMem; }
+
+typedef EGLBoolean (*TMemQuery)(EGLDisplay, EGLint, EGLint*, EGLint, EGLint*);
+
+// Phones before the 808 have far less graphics memory (the E7 and N8: 32 MB), and the video decoder
+// needs most of what is free there. One that cannot tell how much it has counts as small.
+static void FindLowMem(MGpuHost& aHost, EGLDisplay aDpy)
+    {
+    TMemQuery q = (TMemQuery)eglGetProcAddress("eglQueryProfilingDataNOK");
+    const TInt KMaxInts = 1024;
+    EGLint* d = new EGLint[KMaxInts];
+    EGLint n = 0;
+    TInt kb = 0;
+    // the same question as GpuMemLog's: the 808 gave no answer when asked for the total alone, before the context
+    if (q && d && q(aDpy, 3, d, KMaxInts, &n))
+        for (TInt i = 0; i + 1 < Min((TInt)n, KMaxInts) && !kb; i++) if (d[i] == 0x3070) kb = d[i + 1] / 1024;
+    delete[] d;
+    TFileName f(aHost.GpuDataDir());
+    f.Append(_L("lowgpu.txt"));             // debug, in the data folder: as on a phone with little
+    RFs fs;
+    TEntry e;
+    TBool forced = EFalse;
+    if (fs.Connect() == KErrNone) { forced = fs.Entry(f, e) == KErrNone; fs.Close(); }
+    gLowMem = forced || kb < 64 * 1024;
+    GpuLogF(aHost, _L("gpu mem: %d KB in all, saving %d"), kb, gLowMem);
+    }
 
 CGl2d* CGl2d::NewL(MGpuHost& aHost, RWindow& aWin, const TSize& aPhys)
     {
@@ -69,6 +98,7 @@ void CGl2d::ConstructL(RWindow& aWin)
         GpuLogF(iHost, _L("gl: no surface or context, 0x%x"), eglGetError());
         User::Leave(KErrNotSupported);
         }
+    FindLowMem(iHost, iDpy);                // needs the context
     eglSwapInterval(iDpy, 1);
     // The alpha of this surface lets what is behind the window show: the video plays there (Cut).
     // RWindowBase::SetSurfaceTransparency is Symbian^3, the 3.2 SDK's ws32.lib has no name for it.
@@ -259,4 +289,47 @@ GLuint CGl2d::Texture(GLenum aFmt, GLenum aType, const TAny* aBits, TInt aW, TIn
 GLuint CGl2d::Texture565(const TUint16* aBits, TInt aW, TInt aH)
     {
     return Texture(GL_RGB, GL_UNSIGNED_SHORT_5_6_5, aBits, aW, aH);
+    }
+
+// Who holds the graphics chip's own memory (the 808 has 128 MB of it, apart from the RAM). The video
+// decoder needs some: without it CVideoPlayerUtility prepares with -12017 (sound only).
+void GpuMemLog()
+    {
+    TMemQuery q = (TMemQuery)eglGetProcAddress("eglQueryProfilingDataNOK");
+    EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (!q || dpy == EGL_NO_DISPLAY) { UiLog(_L("gpu mem: not known")); return; }
+    const TInt KMaxInts = 1024;
+    EGLint* d = new EGLint[KMaxInts];
+    if (!d) return;
+    EGLint n = 0;
+    if (!q(dpy, 3, d, KMaxInts, &n)) { UiLog(_L("gpu mem: 0x%x"), eglGetError()); n = 0; }
+    TUint64 pid = 0;
+    TInt own = 0;
+    for (TInt i = 0; i + 1 < Min((TInt)n, KMaxInts); i += 2)
+        {
+        TInt v = d[i + 1];
+        switch (d[i])
+            {
+        case 0x3070: UiLog(_L("gpu mem: total %d KB"), v / 1024); break;
+        case 0x3071: UiLog(_L("gpu mem: used %d KB"), v / 1024); break;
+        case 0x3072:                        // a 64-bit id: one more number
+            pid = (TUint32)v;
+            if (i + 2 < n) pid |= (TUint64)(TUint32)d[i + 2] << 32;
+            i++;
+            break;
+        case 0x3073: own = v; break;
+        case 0x3074:
+            if (own + v >= 512 * 1024)
+                {
+                RProcess p;
+                TFullName name(_L("?"));
+                if (p.Open(TProcessId(pid)) == KErrNone) { name = p.FullName(); p.Close(); }
+                TPtrC nm(name.Left(60));
+                UiLog(_L("gpu mem: %S own %d KB shared %d KB"), &nm, own / 1024, v / 1024);
+                }
+            break;
+        default: UiLog(_L("gpu mem: 0x%x %d"), d[i], v);
+            }
+        }
+    delete[] d;
     }

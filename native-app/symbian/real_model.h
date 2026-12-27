@@ -326,6 +326,7 @@ private:
     RPointerArray<CUiItem> iDlQueue;     // downloads waiting
     TInt iDlPermille;                    // of the first one
     RArray<TInt> iDlHeights;             // the resolution chosen for each of them
+    TInt iLowerHeight;              // this watch only (GpuLowMem: until the app closes): the phone had no memory for the chosen quality (0: it had)
     TInt iVideoResumeMs;            // position to start at once the file is ready
     TBool iVideoWasPlayingAudio;
     TBool iVideoNextList;           // iVideoNext is the rest of a list (else related videos)
