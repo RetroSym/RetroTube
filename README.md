@@ -36,8 +36,10 @@ when YouTube changes.
 
 ## Version history
 
-Current version: 0.5.10, tested on a Nokia 808 on 2026-12-27.
+Current version: 0.5.11, tested on a Nokia 808 on 2026-12-27.
 
+- 0.5.11: raising the phone upright turns the screen back to portrait. Before, it had to lie flat for
+  that. Lying flat now keeps the screen as it is. About in Settings stays open until a tap or a key.
 - 0.5.10: videos that stopped with "The phone cannot play this video (-12017)". The phone was short
   of graphics memory, which the video decoder shares with the app's own screens. RetroTube now keeps
   fewer pictures there, 360p no longer picks an 854-pixel stream for wide films, and if the error

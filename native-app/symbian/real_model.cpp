@@ -2616,9 +2616,16 @@ void CRealModel::SettingL(TInt aArg)
         }
     case ESkAbout:
         {
-        TBuf<80> t;
-        t.Copy(_L8("RetroTube " RT_VERSION ": unofficial YouTube client"));
-        Toast(t);
+        // a sheet, not a toast: it stays until a tap or a key
+        CDesCArrayFlat* o = new (ELeave) CDesCArrayFlat(3);
+        CleanupStack::PushL(o);
+        o->AppendL(_L("Made by Manoj Anasuri"));
+        o->AppendL(_L("github.com/RetroSym/RetroTube"));
+        o->AppendL(_L("Unofficial YouTube client"));
+        TBuf<32> t;
+        t.Copy(_L8("RetroTube " RT_VERSION));
+        Choose(t, *o);
+        CleanupStack::PopAndDestroy(o);
         break;
         }
     case KSetExit: if (iHost) iHost->HostExit(); return;
