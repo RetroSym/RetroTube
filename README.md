@@ -36,8 +36,10 @@ when YouTube changes.
 
 ## Version history
 
-Current version: 0.5.11, tested on a Nokia 808 on 2026-12-27.
+Current version: 0.5.11, tested on a Nokia 808 on 2026-12-27. Pre-release for testing: 0.5.12.
 
+- 0.5.12 (pre-release, not tested on a phone yet): the screen stays bright while a video plays or
+  loads. Paused or in the background, the phone's own light timeout counts again.
 - 0.5.11: raising the phone upright turns the screen back to portrait. Before, it had to lie flat for
   that. Lying flat now keeps the screen as it is. About in Settings stays open until a tap or a key.
 - 0.5.10: videos that stopped with "The phone cannot play this video (-12017)". The phone was short
