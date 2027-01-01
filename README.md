@@ -27,7 +27,8 @@ when YouTube changes.
 ## Requirements and install
 
 - Nokia 808 PureView or another Symbian Belle phone with a 360x640 touch screen. Non-touch
-  phones such as the N79 and N82 cannot use it.
+  phones such as the N79 and N82 cannot use it. For those there is
+  [RetroTube S60v3](https://github.com/RetroSym/RetroTube-S60v3).
 - Install `RetroTube-<version>.sis` from the releases page to E:. It is self-signed:
   allow installs of all software in App. mgr. settings.
 - Optional sign-in: put your browser's youtube.com cookies in `cookie.txt` (Netscape format)
